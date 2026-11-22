@@ -1,0 +1,81 @@
+using System.Text.Json;
+
+namespace NativeAssistantPrototype;
+
+/// <summary>
+/// Behaviour switches, stored as a plain <c>features</c> node inside chat-settings.json so a
+/// broken build can be disabled by editing one file. They are read straight from JSON rather
+/// than through ChatSettingsStore: the single-instance check runs before any window exists and
+/// must not depend on DPAPI being usable.
+/// </summary>
+internal sealed class FeatureFlags
+{
+    public bool SingleInstance { get; set; } = true;
+    public bool CrashDump { get; set; }
+    public bool CrashFatal { get; set; }
+    public bool LegacyContext { get; set; }
+    public bool PermissionConfirm { get; set; } = true;
+
+    private static FeatureFlags current = new();
+
+    public static FeatureFlags Current => current;
+
+    public static FeatureFlags Load(string dataRoot)
+    {
+        try
+        {
+            var path = Path.Combine(dataRoot, "chat-settings.json");
+            if (!File.Exists(path))
+            {
+                return current = new FeatureFlags();
+            }
+
+            using var document = JsonDocument.Parse(File.ReadAllText(path), new JsonDocumentOptions
+            {
+                AllowTrailingCommas = true,
+                CommentHandling = JsonCommentHandling.Skip
+            });
+
+            if (!document.RootElement.TryGetProperty("features", out var node)
+                || node.ValueKind != JsonValueKind.Object)
+            {
+                return current = new FeatureFlags();
+            }
+
+            bool Flag(string name, bool fallback)
+            {
+                foreach (var property in node.EnumerateObject())
+                {
+                    if (!string.Equals(property.Name, name, StringComparison.OrdinalIgnoreCase))
+                    {
+                        continue;
+                    }
+
+                    return property.Value.ValueKind switch
+                    {
+                        JsonValueKind.True => true,
+                        JsonValueKind.False => false,
+                        JsonValueKind.String => !bool.TryParse(property.Value.GetString(), out var parsed) || parsed,
+                        _ => fallback
+                    };
+                }
+
+                return fallback;
+            }
+
+            return current = new FeatureFlags
+            {
+                SingleInstance = Flag("singleInstance", true),
+                CrashDump = Flag("crashDump", false),
+                CrashFatal = Flag("crashFatal", false),
+                LegacyContext = Flag("legacyContext", false),
+                PermissionConfirm = Flag("permissionConfirm", true)
+            };
+        }
+        catch (Exception exception)
+        {
+            PrototypeLog.Write($"Reading feature flags failed: {exception.Message}");
+            return current = new FeatureFlags();
+        }
+    }
+}

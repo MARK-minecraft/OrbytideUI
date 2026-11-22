@@ -1,0 +1,12 @@
+{
+  "name": "orbytide-web-probe",
+  "private": true,
+  "type": "module",
+  "description": "Headless checks for the OrbytideUI web layer: HTML sanitising and markdown rendering.",
+  "scripts": {
+    "probe": "node probe.mjs"
+  },
+  "dependencies": {
+    "jsdom": "^24.1.3"
+  }
+}

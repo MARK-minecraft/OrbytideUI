@@ -1,0 +1,283 @@
+using System.Text.Json;
+using Microsoft.Web.WebView2.Core;
+
+namespace NativeAssistantPrototype;
+
+/// <summary>
+/// The single entry point for every message the web layer sends: one switch, one place to add a command.
+/// </summary>
+public sealed partial class MainWindow
+{
+    private async void CoreWebView_WebMessageReceived(
+        object? sender,
+        CoreWebView2WebMessageReceivedEventArgs args)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(args.WebMessageAsJson);
+            var message = document.RootElement;
+            var type = GetString(message, "type");
+            switch (type)
+            {
+                case "ready":
+                    Send("bootstrap", new
+                    {
+                        vaultState = historyStore.IsUnlocked
+                            ? "unlocked"
+                            : historyStore.IsInitialized ? "unlock" : "setup",
+                        model = settings.SelectedModelId,
+                        connectionId = settings.SelectedConnectionId,
+                        catalog = CatalogPayload(),
+                        context = ContextPayload(),
+                        diagnostics = Diagnostics.Payload(RefreshProbes()),
+                        crashLog = startupCrashLog ?? string.Empty,
+                        dataRoot
+                    });
+                    // The banner is a one-shot: acknowledge so a restart stops repeating it.
+                    if (startupCrashLog is not null)
+                    {
+                        CrashReporter.Acknowledge();
+                    }
+                    await RefreshLocalModelsAsync();
+                    SendSettingsState();
+                    Send("proxy.state", ProxyPayload());
+                    Send("workspace.state", workspace.Payload());
+                    Send("ide.state", ide.StatusPayload());
+                    if (historyStore.IsUnlocked)
+                    {
+                        LoadConversations();
+                    }
+                    SendHistory();
+                    AnnounceHistoryState();
+                    break;
+                case "diagnostics.run":
+                    Send("diagnostics.state", Diagnostics.Payload(RefreshProbes()));
+                    break;
+                case "app.openLogs":
+                    OpenFolder(CrashReporter.Directory);
+                    break;
+                case "app.openLicenses":
+                    OpenLicenses();
+                    break;
+                case "chat.retry":
+                    await RetryEmptyAsync(
+                        GetString(message, "requestId"),
+                        NormalizeMode(GetString(message, "mode")));
+                    break;
+                case "vault.initialize":
+                    InitializeVault(GetString(message, "password"));
+                    break;
+                case "vault.unlock":
+                    UnlockVault(GetString(message, "password"));
+                    break;
+                case "vault.recover":
+                    RecoverVault(GetString(message, "recoveryKey"), GetString(message, "password"));
+                    break;
+                case "models.refresh":
+                    await RefreshLocalModelsAsync();
+                    SendSettingsState();
+                    break;
+                case "models.discover":
+                    await DiscoverModelsAsync();
+                    break;
+                case "models.select":
+                    SelectModel(GetString(message, "connectionId"), GetString(message, "modelId"));
+                    break;
+                case "settings.open":
+                    SendSettingsState();
+                    break;
+                case "settings.save":
+                    SaveProvider(message);
+                    break;
+                case "settings.delete":
+                    DeleteProvider(GetString(message, "id"));
+                    break;
+                case "settings.preset":
+                    AddPreset(GetString(message, "name"));
+                    break;
+                case "catalog.sync":
+                    await SyncCatalogAsync();
+                    break;
+                case "proxy.state":
+                    Send("proxy.state", ProxyPayload());
+                    break;
+                case "proxy.save":
+                    await SaveProxyConfigAsync(message);
+                    break;
+                case "proxy.toggle":
+                    await ToggleProxyAsync(GetBool(message, "enabled"));
+                    break;
+                case "proxy.restart":
+                    await RestartProxyAsync();
+                    break;
+                case "proxy.select":
+                    await SelectProxyNodeAsync(GetString(message, "nodeId"));
+                    break;
+                case "proxy.delay":
+                    await TestProxyDelaysAsync();
+                    break;
+                case "proxy.log":
+                    Send("proxy.log", new { text = singBox.TailLog(80) });
+                    break;
+                case "proxy.import":
+                    await ImportProxyLinksAsync(GetString(message, "text"), GetString(message, "url"));
+                    break;
+                case "proxy.node.delete":
+                    DeleteProxyNode(GetString(message, "nodeId"));
+                    break;
+                case "attachment.begin":
+                    BeginAttachment(message);
+                    break;
+                case "attachment.chunk":
+                    AppendAttachmentChunk(message);
+                    break;
+                case "attachment.finish":
+                    FinishAttachment(GetString(message, "id"));
+                    break;
+                case "attachment.cancel":
+                    workspace.CancelUpload(GetString(message, "id"));
+                    break;
+                case "attachment.remove":
+                case "workspace.delete":
+                    RemoveAttachment(GetString(message, "id"));
+                    break;
+                case "attachment.list":
+                case "workspace.state":
+                    Send("workspace.state", workspace.Payload());
+                    break;
+                case "workspace.open":
+                    ide.OpenWorkspaceInExplorer();
+                    break;
+                case "ide.state":
+                    Send("ide.state", ide.StatusPayload());
+                    break;
+                case "anything.state":
+                    SendAnythingState();
+                    break;
+                case "anything.start":
+                    await StartAnythingAsync();
+                    break;
+                case "anything.open":
+                    OpenAnythingUi(GetString(message, "url"));
+                    break;
+                case "anything.key":
+                    anything.SetApiKey(GetString(message, "key"));
+                    SendAnythingState();
+                    break;
+                case "anything.workspaces":
+                    await AnythingJsonAsync("anything.workspaces",
+                        () => anything.ListWorkspacesAsync(CancellationToken.None));
+                    break;
+                case "anything.search":
+                    await AnythingJsonAsync("anything.search",
+                        () => anything.VectorSearchAsync(
+                            GetString(message, "workspace"),
+                            GetString(message, "query"),
+                            CancellationToken.None));
+                    break;
+                case "anything.upload":
+                    await AnythingUploadAsync(message);
+                    break;
+                case "ide.open":
+                    await OpenIdeAsync();
+                    break;
+                case "ide.install":
+                    await InstallIdeAsync();
+                    break;
+                case "ide.pause":
+                    ide.PauseInstall();
+                    Send("ide.state", ide.StatusPayload());
+                    break;
+                case "ide.resume":
+                    _ = InstallIdeAsync();
+                    break;
+                case "ide.cancel":
+                    ide.CancelInstall();
+                    Send("ide.state", ide.StatusPayload());
+                    break;
+                case "ide.stop":
+                    ide.Stop();
+                    Send("ide.state", ide.StatusPayload());
+                    break;
+                case "ide.back":
+                    NavigateBackToChat();
+                    break;
+                case "ide.browser":
+                    OpenIdeInBrowser();
+                    break;
+                case "ide.import":
+                    ImportIdeFolder(GetString(message, "path"));
+                    break;
+                case "ide.import.reset":
+                    ide.ClearExternalInstallation();
+                    Send("ide.state", ide.StatusPayload());
+                    break;
+                case "ide.autostart":
+                    ide.SetAutoStart(GetBool(message, "enabled"));
+                    Send("ide.state", ide.StatusPayload());
+                    break;
+                case "chat.compact":
+                    await CompactConversationAsync(GetString(message, "requestId"));
+                    break;
+                case "chat.send":
+                    await SendChatAsync(
+                        GetString(message, "text"),
+                        GetString(message, "requestId"),
+                        GetStringArray(message, "attachmentIds"),
+                        NormalizeMode(GetString(message, "mode")));
+                    break;
+                case "chat.regenerate":
+                    await RegenerateAsync(GetString(message, "requestId"), NormalizeMode(GetString(message, "mode")));
+                    break;
+                case "chat.cancel":
+                    generationCancellation?.Cancel();
+                    break;
+                case "tool.decision":
+                    ResolveApproval(GetString(message, "id"), GetString(message, "decision"));
+                    break;
+                case "tool.revoke":
+                    permissions.Revoke(GetString(message, "name"));
+                    SendSettingsState();
+                    break;
+                case "client.error":
+                    PrototypeLog.Write($"Web UI error: {GetString(message, "message")}");
+                    break;
+                case "conversation.new":
+                    StartNewConversation();
+                    break;
+                case "conversation.open":
+                    OpenConversation(GetString(message, "id"));
+                    break;
+                case "conversation.delete":
+                    DeleteConversation(GetString(message, "id"));
+                    break;
+                case "conversation.rename":
+                    RenameConversation(GetString(message, "id"), GetString(message, "title"));
+                    break;
+                case "conversation.archive":
+                    ArchiveConversation(GetString(message, "id"), GetBool(message, "archived"));
+                    break;
+                case "conversation.search":
+                    SearchConversations(
+                        GetString(message, "requestId"),
+                        GetString(message, "query"),
+                        GetBool(message, "includeArchived"));
+                    break;
+                case "conversation.export":
+                    await ExportConversationAsync();
+                    break;
+                default:
+                    // Unknown command: answer as a contract violation instead of a generic error,
+                    // and echo the type so the page (and the log) can name the offender.
+                    PrototypeLog.Write($"Unknown IPC type: {type}");
+                    Send("ipc.error", new { type, message = "未知的前端命令。" });
+                    break;
+            }
+        }
+        catch (Exception exception)
+        {
+            PrototypeLog.Write($"Handling WebView2 message failed: {exception}");
+            Send("error", new { message = exception.Message });
+        }
+    }
+}

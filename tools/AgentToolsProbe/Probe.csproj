@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>Probe</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="..\..\prototype\WorkspaceFileService.cs" Link="WorkspaceFileService.cs" />
+    <Compile Include="..\..\prototype\TokenBudget.cs" Link="TokenBudget.cs" />
+    <Compile Include="..\..\prototype\RequestLedger.cs" Link="RequestLedger.cs" />
+    <Compile Include="..\..\prototype\AgentContext.cs" Link="AgentContext.cs" />
+    <Compile Include="..\..\prototype\ChatSettings.cs" Link="ChatSettings.cs" />
+    <Compile Include="..\..\prototype\FeatureFlags.cs" Link="FeatureFlags.cs" />
+    <Compile Include="..\..\prototype\ToolPermission.cs" Link="ToolPermission.cs" />
+  </ItemGroup>
+</Project>

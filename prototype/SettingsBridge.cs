@@ -1,0 +1,493 @@
+using System.Text.Json;
+
+namespace NativeAssistantPrototype;
+
+/// <summary>
+/// Providers, models and the settings payload the UI renders.
+/// </summary>
+public sealed partial class MainWindow
+{
+    private async Task RefreshLocalModelsAsync()
+    {
+        var connection = settings.Connections.FirstOrDefault(item => item.IsLocal);
+        if (connection is null)
+        {
+            return;
+        }
+
+        try
+        {
+            using var client = new OllamaClient(connection.BaseUrl);
+            var names = await client.GetModelNamesAsync(CancellationToken.None);
+            installedModels = names;
+            var existing = connection.Models.ToDictionary(model => model.Id, StringComparer.OrdinalIgnoreCase);
+            var merged = new List<ModelConnection>(names.Count);
+            foreach (var name in names)
+            {
+                if (existing.TryGetValue(name, out var saved))
+                {
+                    merged.Add(saved);
+                    continue;
+                }
+
+                var created = new ModelConnection { Id = name, Name = name, PriceSource = "local" };
+                if (catalog.TryFind(name, out var entry) && entry.MaxInputTokens > 0)
+                {
+                    created.MaxInputTokens = entry.MaxInputTokens;
+                    created.MaxOutputTokens = entry.MaxOutputTokens;
+                }
+
+                merged.Add(created);
+            }
+
+            // Keep saved entries that the server no longer reports so a stopped model is not lost.
+            foreach (var model in connection.Models.Where(model => names.All(name =>
+                         !string.Equals(name, model.Id, StringComparison.OrdinalIgnoreCase))))
+            {
+                merged.Add(model);
+            }
+
+            connection.Models = merged;
+            localConnected = true;
+            localError = null;
+        }
+        catch (Exception exception)
+        {
+            localConnected = false;
+            localError = exception.Message;
+            PrototypeLog.Write($"Refreshing local Ollama models failed: {exception.Message}");
+        }
+
+        EnsureSelection();
+    }
+
+    private async Task DiscoverModelsAsync()
+    {
+        Send("models.discovering", new { });
+
+        // Local Ollama first: /model should always pick up freshly pulled models.
+        await RefreshLocalModelsAsync();
+
+        var remote = settings.Connections
+            .Where(connection => !connection.IsLocal
+                && (!string.IsNullOrWhiteSpace(connection.BaseUrl)
+                    || connection.Models.Any(model => !string.IsNullOrWhiteSpace(model.Url))))
+            .ToArray();
+        var discovered = await Task.WhenAll(remote.Select(DiscoverProviderAsync));
+
+        var added = 0;
+        var providers = new List<object>(discovered.Length);
+        foreach (var result in discovered)
+        {
+            var count = result.Ids.Count;
+            if (result.Error is null)
+            {
+                var known = result.Provider.Models
+                    .Select(model => model.Id)
+                    .ToHashSet(StringComparer.OrdinalIgnoreCase);
+                foreach (var id in result.Ids)
+                {
+                    if (!known.Add(id))
+                    {
+                        continue;
+                    }
+
+                    result.Provider.Models.Add(CreateDiscoveredModel(id));
+                    added++;
+                }
+            }
+
+            providers.Add(new
+            {
+                id = result.Provider.Id,
+                name = result.Provider.Name,
+                count,
+                error = result.Error
+            });
+        }
+
+        EnsureSelection();
+        var saveError = settingsStore.TrySave(settings);
+        Send("models.discovered", new
+        {
+            added,
+            providers,
+            warning = saveError,
+            local = new { connected = localConnected, error = localError, count = installedModels.Count }
+        });
+        SendSettingsState();
+    }
+
+    private async Task<(ProviderConnection Provider, IReadOnlyList<string> Ids, string? Error)> DiscoverProviderAsync(
+        ProviderConnection connection)
+    {
+        using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        try
+        {
+            var ids = await OpenAiCompatibleClient.ListModelsAsync(
+                connection.BaseUrl,
+                connection.Models.FirstOrDefault()?.Url,
+                connection.ApiKey,
+                cancellation.Token);
+            return (connection, ids, null);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException || !cancellation.IsCancellationRequested)
+        {
+            PrototypeLog.Write($"Listing models for {connection.Name} failed: {exception.Message}");
+            return (connection, [], exception.Message);
+        }
+        catch (OperationCanceledException)
+        {
+            return (connection, [], "获取超时（20 秒）");
+        }
+    }
+
+    private ModelConnection CreateDiscoveredModel(string id)
+    {
+        var model = new ModelConnection { Id = id, Name = id };
+        if (!catalog.TryFind(id, out var entry))
+        {
+            return model;
+        }
+
+        model.MaxInputTokens = entry.MaxInputTokens;
+        model.MaxOutputTokens = entry.MaxOutputTokens;
+        model.InputPricePerMTok = entry.InputPerMTok;
+        model.OutputPricePerMTok = entry.OutputPerMTok;
+        model.CacheReadPricePerMTok = entry.CacheReadPerMTok;
+        model.CacheWritePricePerMTok = entry.CacheWritePerMTok;
+        model.ToolCalling = entry.SupportsToolCalling;
+        model.Vision = entry.SupportsVision;
+        model.PriceSource = "litellm";
+        return model;
+    }
+
+    private void SelectModel(string connectionId, string modelId)
+    {
+        var connection = settings.FindConnection(connectionId) ?? settings.GetSelectedConnection();
+        var model = connection.Models.FirstOrDefault(item =>
+                        string.Equals(item.Id, modelId, StringComparison.OrdinalIgnoreCase))
+                    ?? connection.Models.FirstOrDefault();
+        if (model is null)
+        {
+            Send("error", new { message = "该模型未安装或服务尚未连接。" });
+            return;
+        }
+
+        settings.SelectedConnectionId = connection.Id;
+        settings.SelectedModelId = model.Id;
+        var saveError = settingsStore.TrySave(settings);
+        if (saveError is not null)
+        {
+            PrototypeLog.Write($"Saving the selected model failed: {saveError}");
+        }
+
+        // Deliberately no SendSettingsState() here. A provider can hold hundreds of models
+        // (the current profile has 600), so the full snapshot is hundreds of kilobytes; the
+        // web view then rebuilds every settings row on its UI thread while a streamed answer
+        // is still arriving, which stalls the stream. The switch only needs the new ids.
+        Send("model.selected", new
+        {
+            connectionId = connection.Id,
+            connectionName = connection.Name,
+            model = model.Id,
+            modelName = model.DisplayName,
+            maxInputTokens = TokenBudget.ContextFor(model.MaxInputTokens, out var estimated),
+            budgetEstimated = estimated,
+            maxOutputTokens = model.MaxOutputTokens,
+            generating = generationCancellation is not null
+        });
+    }
+
+    private void SaveProvider(JsonElement message)
+    {
+        if (!message.TryGetProperty("provider", out var providerElement)
+            || providerElement.ValueKind != JsonValueKind.Object)
+        {
+            Send("settings.error", new { message = "服务商数据格式不正确。" });
+            return;
+        }
+
+        try
+        {
+            var payload = JsonSerializer.Deserialize<ProviderPayload>(providerElement.GetRawText(), PayloadOptions)
+                          ?? throw new InvalidDataException("服务商数据为空。");
+            var name = payload.Name?.Trim() ?? string.Empty;
+            if (name.Length == 0)
+            {
+                throw new InvalidDataException("请填写显示名称。");
+            }
+
+            var existing = string.IsNullOrWhiteSpace(payload.Id)
+                ? null
+                : settings.Connections.FirstOrDefault(item =>
+                    string.Equals(item.Id, payload.Id, StringComparison.OrdinalIgnoreCase));
+            var isLocal = existing?.IsLocal
+                          ?? string.Equals(payload.Vendor, "ollama", StringComparison.OrdinalIgnoreCase);
+
+            var baseUrl = payload.BaseUrl?.Trim() ?? string.Empty;
+            if (baseUrl.Length == 0 && !isLocal && existing is not null)
+            {
+                throw new InvalidDataException("请填写 API 地址。");
+            }
+
+            if (baseUrl.Length > 0)
+            {
+                OpenAiCompatibleClient.ValidateBaseUrl(baseUrl);
+            }
+
+            var models = new List<ModelConnection>();
+            foreach (var model in payload.Models ?? [])
+            {
+                var id = model.Id?.Trim() ?? string.Empty;
+                if (id.Length == 0)
+                {
+                    continue;
+                }
+
+                var existingModel = existing?.Models.FirstOrDefault(item =>
+                    string.Equals(item.Id, id, StringComparison.OrdinalIgnoreCase));
+                var url = model.Url?.Trim() ?? string.Empty;
+                if (url.Length > 0)
+                {
+                    OpenAiCompatibleClient.ParseCompletionUrl(url);
+                }
+
+                models.Add(new ModelConnection
+                {
+                    Id = id,
+                    Name = string.IsNullOrWhiteSpace(model.Name) ? id : model.Name.Trim(),
+                    Url = url,
+                    ToolCalling = model.ToolCalling,
+                    Vision = model.Vision,
+                    MaxInputTokens = model.MaxInputTokens > 0 ? model.MaxInputTokens : existingModel?.MaxInputTokens ?? 0,
+                    MaxOutputTokens = model.MaxOutputTokens > 0 ? model.MaxOutputTokens : existingModel?.MaxOutputTokens ?? 0,
+                    InputPricePerMTok = model.InputPricePerMTok > 0 ? model.InputPricePerMTok : existingModel?.InputPricePerMTok ?? 0,
+                    OutputPricePerMTok = model.OutputPricePerMTok > 0 ? model.OutputPricePerMTok : existingModel?.OutputPricePerMTok ?? 0,
+                    CacheReadPricePerMTok = model.CacheReadPricePerMTok > 0 ? model.CacheReadPricePerMTok : existingModel?.CacheReadPricePerMTok ?? 0,
+                    CacheWritePricePerMTok = model.CacheWritePricePerMTok > 0 ? model.CacheWritePricePerMTok : existingModel?.CacheWritePricePerMTok ?? 0,
+                    PriceSource = existingModel?.PriceSource ?? string.Empty
+                });
+            }
+
+            if (models.Count == 0 && isLocal)
+            {
+                models = existing?.Models ?? [];
+            }
+
+            // An empty API key input keeps the saved key, matching the settings sheet hint.
+            var apiKey = payload.ApiKey?.Trim() ?? string.Empty;
+            if (apiKey.Length == 0)
+            {
+                apiKey = existing?.ApiKey ?? string.Empty;
+            }
+
+            var createdId = (string?)null;
+            if (existing is null)
+            {
+                var created = new ProviderConnection
+                {
+                    Id = string.IsNullOrWhiteSpace(payload.Id) ? Guid.NewGuid().ToString("N") : payload.Id!,
+                    Name = name,
+                    Vendor = string.IsNullOrWhiteSpace(payload.Vendor) ? "customendpoint" : payload.Vendor!.Trim(),
+                    ApiType = string.IsNullOrWhiteSpace(payload.ApiType) ? "chat-completions" : payload.ApiType!.Trim(),
+                    BaseUrl = baseUrl,
+                    ApiKey = apiKey,
+                    Models = models
+                };
+                settings.Connections.Add(created);
+                createdId = created.Id;
+                if (string.IsNullOrEmpty(settings.SelectedModelId))
+                {
+                    settings.SelectedConnectionId = created.Id;
+                    settings.SelectedModelId = created.Models.FirstOrDefault()?.Id ?? string.Empty;
+                }
+            }
+            else
+            {
+                existing.Name = name;
+                existing.Vendor = isLocal ? "ollama" : string.IsNullOrWhiteSpace(payload.Vendor) ? existing.Vendor : payload.Vendor!.Trim();
+                existing.ApiType = string.IsNullOrWhiteSpace(payload.ApiType) ? existing.ApiType : payload.ApiType!.Trim();
+                existing.BaseUrl = baseUrl;
+                existing.ApiKey = apiKey;
+                if (models.Count > 0 || !isLocal)
+                {
+                    existing.Models = models;
+                }
+            }
+
+            if (!isLocal)
+            {
+                catalog.ApplyTo(settings);
+            }
+
+            EnsureSelection();
+            var saveError = settingsStore.TrySave(settings);
+            if (saveError is not null)
+            {
+                throw new InvalidOperationException($"保存设置失败：{saveError}");
+            }
+
+            Send("settings.saved", new
+            {
+                message = createdId is null ? $"已保存 {name}。" : $"已添加 {name}，请继续填写密钥与模型。",
+                editId = createdId
+            });
+            SendSettingsState();
+        }
+        catch (Exception exception)
+        {
+            Send("settings.error", new { message = exception.Message });
+        }
+    }
+
+    private void AddPreset(string name)
+    {
+        try
+        {
+            var preset = ServicePresets.Find(name)
+                         ?? throw new InvalidDataException("未知的服务预设。");
+            if (settings.Connections.Any(connection =>
+                    string.Equals(connection.Name, preset.Name, StringComparison.OrdinalIgnoreCase)))
+            {
+                throw new InvalidDataException($"{preset.Name} 已经在列表中了。");
+            }
+
+            var connection = ServicePresets.ToConnection(preset);
+            settings.Connections.Add(connection);
+            catalog.ApplyTo(settings);
+            var saveError = settingsStore.TrySave(settings);
+            if (saveError is not null)
+            {
+                throw new InvalidOperationException(saveError);
+            }
+
+            Send("settings.saved", new
+            {
+                message = $"已添加 {preset.Name}，请填写 API 密钥。",
+                editId = connection.Id
+            });
+            SendSettingsState();
+        }
+        catch (Exception exception)
+        {
+            Send("settings.error", new { message = exception.Message });
+        }
+    }
+
+    private void DeleteProvider(string id)
+    {        var connection = settings.FindConnection(id);
+        if (connection is null)
+        {
+            Send("settings.error", new { message = "该服务商不存在。" });
+            return;
+        }
+
+        if (connection.IsLocal)
+        {
+            Send("settings.error", new { message = "本地 Ollama 服务不能删除。" });
+            return;
+        }
+
+        settings.Connections.Remove(connection);
+        EnsureSelection();
+        var saveError = settingsStore.TrySave(settings);
+        if (saveError is not null)
+        {
+            Send("settings.error", new { message = saveError });
+            return;
+        }
+
+        Send("settings.saved", new { message = $"已删除 {connection.Name}。" });
+        SendSettingsState();
+    }
+
+    private async Task SyncCatalogAsync()
+    {
+        Send("catalog.syncing", new { });
+        try
+        {
+            var count = await catalog.SyncAsync(
+                CancellationToken.None,
+                message => Send("catalog.progress", new { message }));
+            var updated = catalog.ApplyTo(settings);
+            await RefreshLocalModelsAsync();
+            var saveError = settingsStore.TrySave(settings);
+            Send("catalog.synced", new
+            {
+                count,
+                updated,
+                source = catalog.Source,
+                syncedAt = catalog.SyncedAt?.ToString("yyyy-MM-dd HH:mm"),
+                warning = saveError
+            });
+            SendSettingsState();
+        }
+        catch (Exception exception)
+        {
+            Send("catalog.error", new { message = exception.Message });
+        }
+    }
+
+    /* ---------- 代理（sing-box 独立进程） ---------- */
+
+    private void SendSettingsState() => Send("settings.state", new
+    {
+        providers = settings.Connections.Select(ProviderPayloadFor).ToArray(),
+        selectedConnectionId = settings.SelectedConnectionId,
+        selectedModelId = settings.SelectedModelId,
+        local = new { connected = localConnected, error = localError, count = installedModels.Count },
+        catalog = CatalogPayload(),
+        permissionConfirm = FeatureFlags.Current.PermissionConfirm,
+        approvedTools = permissions.Permanent.ToArray()
+    });
+
+    private object CatalogPayload() => new
+    {
+        count = catalog.Count,
+        syncedAt = catalog.SyncedAt?.ToString("yyyy-MM-dd HH:mm"),
+        source = catalog.Source
+    };
+
+    private static object ProviderPayloadFor(ProviderConnection connection) => new
+    {
+        id = connection.Id,
+        name = connection.Name,
+        vendor = connection.Vendor,
+        apiType = connection.ApiType,
+        baseUrl = connection.BaseUrl,
+        isLocal = connection.IsLocal,
+        hasKey = !string.IsNullOrWhiteSpace(connection.ApiKey),
+        keyHint = BuildKeyHint(connection.ApiKey),
+        models = connection.Models.Select(model => new
+        {
+            id = model.Id,
+            name = model.DisplayName,
+            url = model.Url,
+            toolCalling = model.ToolCalling,
+            vision = model.Vision,
+            maxInputTokens = model.MaxInputTokens,
+            maxOutputTokens = model.MaxOutputTokens,
+            inputPricePerMTok = model.InputPricePerMTok,
+            outputPricePerMTok = model.OutputPricePerMTok,
+            cacheReadPricePerMTok = model.CacheReadPricePerMTok,
+            cacheWritePricePerMTok = model.CacheWritePricePerMTok,
+            priceSource = model.PriceSource
+        }).ToArray()
+    };
+
+    private static string BuildKeyHint(string apiKey)
+    {
+        if (string.IsNullOrWhiteSpace(apiKey))
+        {
+            return string.Empty;
+        }
+
+        if (apiKey.Length <= 12)
+        {
+            return new string('•', apiKey.Length);
+        }
+
+        return apiKey[..5] + new string('•', 8) + apiKey[^4..];
+    }
+}

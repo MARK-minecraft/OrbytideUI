@@ -1,0 +1,19 @@
+# Let Git decide line endings for source, but pin the ones that must not drift:
+# a .ps1 with LF still runs on Windows, but Windows PowerShell 5.1 chokes on a
+# BOM-less file that mixes both, and .bat definitely wants CRLF.
+* text=auto
+
+*.cs      text diff=csharp
+*.xaml    text
+*.csproj  text
+*.ps1     text eol=crlf
+*.bat     text eol=crlf
+*.sh      text eol=lf
+*.md      text
+*.html    text
+*.json    text
+
+*.png     binary
+*.ico     binary
+*.dll     binary
+*.exe     binary
