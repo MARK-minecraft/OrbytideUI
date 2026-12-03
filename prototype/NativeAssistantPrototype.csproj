@@ -16,6 +16,12 @@
     <Copyright>Copyright (C) 2026 the OrbytideUI authors</Copyright>
   </PropertyGroup>
   <ItemGroup>
+    <!-- W3-4: the proxy stack is a separate extension folder. It still compiles into the app
+         (the C# types are used in a few places), but the *binary* is optional at runtime and
+         can be left out of the package entirely. -->
+    <Compile Include="..\extensions\proxy\*.cs" Link="Extensions\Proxy\%(Filename)%(Extension)" />
+  </ItemGroup>
+  <ItemGroup>
     <Using Include="System.Net.Http" />
     <Using Include="System.IO" />
     <Using Include="System.Threading" />

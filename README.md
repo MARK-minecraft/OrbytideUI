@@ -4,17 +4,20 @@ Windows 桌面 AI 工作台：WPF 外壳 + WebView2 前端，自带 Agent 工具
 
 A Windows desktop shell for chat and agent work: WPF host, WebView2 UI, a tool loop that can actually edit files, an encrypted local session store, and a bundled proxy / knowledge-base / IDE layer. Licence: AGPL-3.0-only.
 
-> 状态：原型仍在迭代——M1（可信性）与 M2（Agent 化）已完成大部分，`prototype\PLAN_EXEC.md` 有逐条落地记录，`prototype\ROADMAP.md` 是路线图。
+> 状态：M1（可信性）、M2（Agent 化）、M3（可增长：测试矩阵 / 日志中心 / 安装器 / 可选代理）代码均已落地。`prototype\PLAN_EXEC.md` 有逐条落地记录，`prototype\ROADMAP.md` 是路线图。
 
 ```
 desktop\
 ├─ prototype\     应用本体（WPF + WebView2，自包含 .NET 8）
 │  ├─ Ipc\        桥接契约（Contracts.cs，唯一真源）
-│  ├─ web\        前端（单文件 index.html + 生成的 ipc.generated.js）
+│  ├─ web\        前端骨架 + js\ + styles\ + 生成的 ipc.generated.js
 │  ├─ prompts\    系统提示词（数据，不是代码）
 │  ├─ licenses\   随包分发的第三方许可
 │  └─ singbox\    sing-box 的许可与说明（二进制不入库）
-└─ tools\         无头探针：Ipc / AgentTools / Session / Web / Instance，外加 IpcGen 与 run-tests.ps1
+├─ extensions\
+│  └─ proxy\      可选代理栈源码（sing-box / 配置 / 系统代理，仍编译进主程序）
+├─ installer\     Inno Setup 脚本与编译入口
+└─ tools\         无头探针：Ipc / AgentTools / Session / Log / Proxy / Web / Instance，外加 IpcGen 与 run-tests.ps1
 ```
 
 ## 跑起来
@@ -26,6 +29,8 @@ dotnet build .\prototype\NativeAssistantPrototype.csproj
 dotnet run   --project .\prototype\NativeAssistantPrototype.csproj
 .\prototype\launch-fresh.ps1              # 发布到 publish\current 并启动
 .\prototype\launch-fresh.ps1 -NoLaunch    # 只发布不启动
+.\prototype\publish-core.ps1              # 另出一份不带 sing-box 的核心包（publish\core，小 34%）
+.\installer\build-installer.ps1 -Check    # 校验安装器脚本；去掉 -Check 则编译（需 Inno Setup 6.3+）
 ```
 
 `launch-fresh.ps1` 把产物镜像到 `prototype\publish\current`（`robocopy /MIR`，保留 `webview2-profile` 与随包 `node.exe`），发布前先关掉占用该目录的旧进程——否则覆盖会因句柄占用半途而废。
@@ -83,15 +88,27 @@ dotnet run   --project .\prototype\NativeAssistantPrototype.csproj
 
 全部是 classic script（不是 ES module），沿用原来的全局作用域语义，所以拆分只改文件位置，不改代码行为。页面带 `Content-Security-Policy`：`script-src 'self'`，没有 `unsafe-inline` / `unsafe-eval`，`object-src` / `frame-src` 为 `none`。`style-src` 仍保留 `unsafe-inline`——动态生成的 Markdown 与列表模板里有约 90 处行内 `style`，要彻底去掉得把模板改成 `class` + CSS 变量，属于后续工作。
 
+## 日志与代理
+
+运行日志、每次启动的独立日志和崩溃报告都在 `%LocalAppData%\OrbytideUI\logs`（设置页「打开日志目录」直接打开这里），7 天自动轮转；旧版 `<dataRoot>\crash` 里的报告启动时自动搬过来。
+
+代理栈源码在 `extensions\proxy\`，但 `sing-box.exe` 是可选二进制。`publish-core.ps1` 产出的包不带它（257 MB → 170 MB，**小 34%**）：宿主不再启动代理、不碰系统代理设置，页面隐藏网络面板和「代理」入口，命令一律回真实状态而不是报错。完整包行为不变。
+
+## 安装器
+
+`installer\OrbytideUI.iss` 是 per-user 安装器：固定装到 `%LocalAppData%\Programs\OrbytideUI`，`AppMutex` 与单实例互斥量同名（升级时先关旧实例），不覆盖 `webview2-profile`。检测 WebView2 Evergreen 注册表项；缺失时下载官方引导程序静默安装，下载失败则打开下载页而不是装出跑不起来的应用。核心包缺少 `sing-box.exe` 时安装脚本自动跳过该目录。
+
+本机没有 Inno Setup，脚本只能做 `-Check` 结构校验；编译需要 **Inno Setup 6.3+**（`winget install --id JRSoftware.InnoSetup -e`）。
+
 ## 测试
 
 ```powershell
-.\tools\run-tests.ps1            # 全部，约 20–70 秒，222 项
+.\tools\run-tests.ps1            # 全部，约 20 秒，255 项
 .\tools\run-tests.ps1 -Quiet     # 只看汇总表
 .\tools\run-tests.ps1 -Only IpcProbe,WebProbe
 ```
 
-五个步骤都是无头运行，不弹窗、不需要 GPU：
+七个步骤都是无头运行，不弹窗、不需要 GPU：
 
 | 步骤 | 内容 |
 | --- | --- |
@@ -99,7 +116,9 @@ dotnet run   --project .\prototype\NativeAssistantPrototype.csproj
 | `IpcProbe`（28 项） | 名称与字段在四个来源之间是否一致；拆文件与 CSP 断言 |
 | `AgentToolsProbe`（65 项） | 工具解析、权限闸门、上下文压缩、token 预算、请求台账、成本 |
 | `SessionProbe`（48 项） | 会话索引、旧索引迁移、回收站、重名、搜索性能 |
-| `WebProbe`（81 项） | jsdom 里按序跑真实脚本：消毒、渲染、确认卡、会话列表、IPC 契约、CSP |
+| `LogProbe`（22 项） | 单日志目录、7 天轮转、崩溃同目录、旧报告迁移 |
+| `ProxyProbe`（4 项） | 按二进制而非源码判断代理扩展是否可用 |
+| `WebProbe`（88 项） | jsdom 里按序跑真实脚本：消毒、渲染、确认卡、会话列表、IPC 契约、CSP、可选代理 UI |
 
 `InstanceProbe` 需要真实互斥量，单独跑：`dotnet run --project .\tools\InstanceProbe -- hold|signal|steal`。
 

@@ -17,6 +17,18 @@ public sealed partial class MainWindow
             using var document = JsonDocument.Parse(args.WebMessageAsJson);
             var message = document.RootElement;
             var type = GetString(message, "type");
+
+            // A core build has no sing-box binary. Answer every proxy command with the real
+            // state instead of starting a process that cannot exist or mutating the system proxy.
+            if (!ProxyExtensions.Available
+                && type.StartsWith("proxy.", StringComparison.Ordinal)
+                && type != "proxy.state")
+            {
+                PrototypeLog.Write($"Proxy command '{type}' ignored: extension not installed");
+                Send("proxy.state", ProxyPayload());
+                return;
+            }
+
             switch (type)
             {
                 case "ready":
@@ -54,7 +66,8 @@ public sealed partial class MainWindow
                     Send("diagnostics.state", Diagnostics.Payload(RefreshProbes()));
                     break;
                 case "app.openLogs":
-                    OpenFolder(CrashReporter.Directory);
+                    // One folder now holds the daily log, the per-launch log and crash reports.
+                    OpenFolder(LogCenter.Directory);
                     break;
                 case "app.openLicenses":
                     OpenLicenses();

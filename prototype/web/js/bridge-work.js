@@ -33,7 +33,7 @@ function handleWorkEvent(type, payload) {
     case 'net.notice': if (payload.message) showToast(payload.message); break;
     case 'proxy.state':
       state.proxy = { config: payload.config, status: payload.status };
-      updateNetState(payload.status);
+      updateNetState({ ...payload.status, available: payload.available });
       if (state.proxy && !$('#paneProxy').classList.contains('hidden')) renderProxy();
       break;
     case 'proxy.state.changed':

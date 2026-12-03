@@ -20,8 +20,17 @@ public sealed partial class MainWindow
     {
         try
         {
+            if (!ProxyExtensions.Available)
+            {
+                // Still publish a state so the page can hide the entry instead of showing a
+                // control that can never do anything.
+                Post("proxy.state", ProxyPayload());
+                return;
+            }
+
             if (!proxyConfig.Enabled || !proxyConfig.AutoStart)
             {
+                Post("proxy.state", ProxyPayload());
                 return;
             }
 
@@ -36,6 +45,7 @@ public sealed partial class MainWindow
 
     private object ProxyPayload() => new
     {
+        available = ProxyExtensions.Available,
         config = new
         {
             enabled = proxyConfig.Enabled,
@@ -55,10 +65,11 @@ public sealed partial class MainWindow
     private object ProxyStatusPayload()
     {
         var status = singBox.Status;
-        var running = singBox.IsRunning;
+        var running = singBox.IsRunning && ProxyExtensions.Available;
         return new
         {
-            installed = status.Installed,
+            available = ProxyExtensions.Available,
+            installed = status.Installed && ProxyExtensions.Available,
             running,
             pid = running ? status.Pid : 0,
             restarts = status.Restarts,

@@ -3,11 +3,13 @@
     Runs every probe in this folder and reports one summary.
 
 .DESCRIPTION
-    Four checks, each self-contained:
+    Seven checks, each self-contained:
       IpcGen         the generated contract files match Ipc/Contracts.cs
       IpcProbe       every Send / router case / page handler agrees with the contract
       AgentTools     tool permissions, context assembly, token budget, request ledger
       SessionProbe   session index, search, rename, archive, delete, legacy migration
+      LogProbe       one log folder, seven-day rotation, crash co-location, legacy migration
+      ProxyProbe     optional proxy extension detected from the binary, not from source files
       WebProbe       the page under jsdom: escaping, rendering, session list, IPC contract
 
     Exit code is 0 only when all of them pass, so this can be the CI entry point.
@@ -32,6 +34,8 @@ $steps = @(
     @{ Name = 'IpcProbe'; Kind = 'dotnet'; Dir = 'IpcProbe';       Args = @('run', '--nologo', '-v', 'q') }
     @{ Name = 'AgentTools'; Kind = 'dotnet'; Dir = 'AgentToolsProbe'; Args = @('run', '--nologo', '-v', 'q') }
     @{ Name = 'SessionProbe'; Kind = 'dotnet'; Dir = 'SessionProbe'; Args = @('run', '--nologo', '-v', 'q') }
+    @{ Name = 'LogProbe'; Kind = 'dotnet'; Dir = 'LogProbe';       Args = @('run', '--nologo', '-v', 'q') }
+    @{ Name = 'ProxyProbe'; Kind = 'dotnet'; Dir = 'ProxyProbe';   Args = @('run', '--nologo', '-v', 'q') }
     @{ Name = 'WebProbe'; Kind = 'node';   Dir = 'WebProbe';       Args = @('probe.mjs') }
 )
 

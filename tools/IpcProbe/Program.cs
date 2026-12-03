@@ -38,7 +38,9 @@ internal static class Program
         var web = Path.Combine(prototype, "web");
         var html = File.ReadAllText(Path.Combine(web, "index.html"));
 
-        var sent = CollectSent(prototype);
+        // W3-4 moved the proxy stack out of prototype\; its Send() calls still count.
+        var sourceDirs = new[] { prototype, Path.Combine(root, "extensions", "proxy") };
+        var sent = CollectSent(sourceDirs);
         var commands = CollectRouterCases(Path.Combine(prototype, "IpcRouter.cs"));
         var handled = CollectPageHandlers(web);
 
@@ -223,10 +225,12 @@ internal static class Program
     // ---------------------------------------------------------------- extraction
 
     /// <summary>Every string literal passed as the event name to Send/Post/AnythingJsonAsync.</summary>
-    private static Dictionary<string, HashSet<string>> CollectSent(string prototype)
+    private static Dictionary<string, HashSet<string>> CollectSent(string[] sourceDirs)
     {
         var result = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
-        foreach (var file in Directory.GetFiles(prototype, "*.cs"))
+        var files = sourceDirs.Where(Directory.Exists)
+            .SelectMany(dir => Directory.GetFiles(dir, "*.cs"));
+        foreach (var file in files)
         {
             var text = File.ReadAllText(file);
             foreach (Match match in Regex.Matches(text, "\\b(Send|Post|AnythingJsonAsync)\\(\\s*\"([A-Za-z.]+)\""))

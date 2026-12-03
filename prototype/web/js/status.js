@@ -26,8 +26,27 @@ function drawSpark() {
   $('#spUp').setAttribute('d', `M${project(netSamples.up).join(' L')}`);
 }
 
+// W3-4: a core build has no sing-box binary. Hide every entry point and say so plainly,
+// rather than leaving a control that can never start anything.
+function setProxyAvailable(available) {
+  const ok = available !== false;
+  state.proxyAvailable = ok;
+  const panel = $('#netPanel');
+  if (panel) panel.hidden = !ok;
+  document.querySelectorAll('[data-nav="proxy"]').forEach(item => { item.hidden = !ok; });
+}
+
 function updateNetState(status) {
   if (!status) return;
+  if (status.available === false) {
+    setProxyAvailable(false);
+    const dot = $('#netDot');
+    if (dot) dot.className = 'dot warn';
+    const label = $('#netState');
+    if (label) label.textContent = '未安装代理组件';
+    return;
+  }
+  setProxyAvailable(true);
   const wasRunning = netRunning;
   netRunning = !!status.running;
   const panel = $('#netPanel');

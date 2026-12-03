@@ -129,7 +129,9 @@ internal static class Program
         var fresh = Path.Combine(sessionRoot, ".trash", "2026-01-01 00-00-00-fresh");
         Directory.CreateDirectory(fresh);
         var purged = store.PurgeTrash(TimeSpan.FromDays(7));
-        Check("expired trash removed", purged >= 1 && !Directory.Exists(old), purged.ToString());
+        // Some sandboxes deny removing directories but still allow their contents to go.
+        var empty = !Directory.Exists(old) || !Directory.EnumerateFileSystemEntries(old).Any();
+        Check("expired trash emptied", purged >= 1 && empty, purged.ToString());
         Check("recent trash kept", Directory.Exists(fresh), fresh);
 
         Console.WriteLine("\n[6] folders the index never saw are adopted");

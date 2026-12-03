@@ -15,6 +15,11 @@ function cloneConfig() {
 
 function renderProxy() {
   const pane = $('#paneProxy');
+  if (state.proxyAvailable === false) {
+    pane.innerHTML = '<div class="empty-history">本构建未附带代理组件。安装 sing-box 扩展后重启即可启用。</div>';
+    pane.dataset.built = '';
+    return;
+  }
   if (!state.proxy) {
     pane.innerHTML = '<div class="empty-history">正在读取代理配置…</div>';
     pane.dataset.built = '';

@@ -334,6 +334,24 @@ await wait(20);
 const deleted = sent.filter(item => item.type === 'conversation.delete').pop();
 check('confirmed delete posted', !!deleted && deleted.id === 'a', JSON.stringify(deleted));
 
+console.log('\n[9] optional proxy extension (W3-4)');
+window.handleMessage({
+  data: { type: 'proxy.state', payload: { available: false, config: {}, status: { installed: false, running: false } } }
+});
+check('core build hides the network panel', document.querySelector('#netPanel').hidden === true);
+check('core build hides the proxy nav item', document.querySelector('[data-nav="proxy"]').hidden === true);
+check('status label says the component is missing', document.querySelector('#netState').textContent.includes('未安装'));
+window.openSettings('proxy');
+check('proxy page cannot be opened in a core build', document.querySelector('#settingsScrim').hidden === true);
+window.switchPage('proxy');
+check('switchPage refuses the proxy pane', document.querySelector('#paneProxy').classList.contains('hidden'));
+
+window.handleMessage({
+  data: { type: 'proxy.state', payload: { available: true, config: {}, status: { installed: false, running: false } } }
+});
+check('full build restores the network panel', document.querySelector('#netPanel').hidden === false);
+check('full build restores the proxy nav item', document.querySelector('[data-nav="proxy"]').hidden === false);
+
 console.log(failures === 0 ? '\nALL PASS' : `\n${failures} FAILED`);
 dom.window.close();
 process.exit(failures === 0 ? 0 : 1);

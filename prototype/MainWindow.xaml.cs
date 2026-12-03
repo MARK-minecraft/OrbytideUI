@@ -94,7 +94,11 @@ public sealed partial class MainWindow : System.Windows.Window
         proxyStore = new ProxyStore(dataRoot);
         proxyConfig = proxyStore.Load();
         // A previous hard kill could have left the user's system proxy pointing at a dead port.
-        SystemProxy.HealStale();
+        // Only touch the system setting when the extension can actually restore it.
+        if (ProxyExtensions.Available)
+        {
+            SystemProxy.HealStale();
+        }
         singBox = new SingBoxManager(dataRoot, AppContext.BaseDirectory);
         singBox.Sample += sample => Post("net.stats", new
         {
@@ -146,7 +150,10 @@ public sealed partial class MainWindow : System.Windows.Window
             singBox.Dispose();
             ide.Dispose();
             anything.Dispose();
-            SystemProxy.Restore();
+            if (ProxyExtensions.Available)
+            {
+                SystemProxy.Restore();
+            }
             historyStore.Dispose();
         };
     }

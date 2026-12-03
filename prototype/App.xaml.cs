@@ -7,32 +7,9 @@ namespace NativeAssistantPrototype;
 
 internal static class PrototypeLog
 {
-    private static readonly string logPath = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-        "OrbytideUI",
-        "startup.log"
-    );
-    // Per-launch log next to this exe. The shared AppData log can stay locked by a hung
-    // predecessor, which hides every startup message. This one is unique per process.
-    private static readonly string launchLog = Path.Combine(
-        AppContext.BaseDirectory,
-        $"launch-{Environment.ProcessId}.log");
-
-    public static void Write(string message)
-    {
-        var line = $"{DateTimeOffset.Now:O} {message}{Environment.NewLine}";
-        try
-        {
-            Directory.CreateDirectory(Path.GetDirectoryName(logPath)!);
-            File.AppendAllText(logPath, line);
-        }
-        catch (Exception)
-        {
-            // A hung previous instance may still hold the shared log open.
-        }
-        try { File.AppendAllText(launchLog, line); }
-        catch { /* logging must never take down the app */ }
-    }
+    // All callers go through LogCenter: one folder for the running log, the per-process
+    // fallback and crash reports. See W3-2 in PLAN_EXEC.md.
+    public static void Write(string message) => LogCenter.Write(message);
 }
 
 public partial class App : Application

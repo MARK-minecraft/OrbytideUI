@@ -191,8 +191,8 @@ export interface HostPayloads {
   "proxy.imported": { added?: unknown; message?: unknown; skipped?: unknown; };
   "proxy.log": { text?: unknown; };
   "proxy.saved": { message?: unknown; };
-  "proxy.state": { added?: unknown; config?: unknown; delays?: unknown; message?: unknown; pending?: unknown; skipped?: unknown; status?: unknown; };
-  "proxy.state.changed": { enabled?: unknown; message?: unknown; ready?: unknown; selected?: unknown; };
+  "proxy.state": { added?: unknown; available?: unknown; config?: unknown; delays?: unknown; message?: unknown; skipped?: unknown; status?: unknown; };
+  "proxy.state.changed": { available?: unknown; clashPort?: unknown; downTotal?: unknown; elevated?: unknown; installed?: unknown; lastError?: unknown; mixedPort?: unknown; mode?: unknown; pid?: unknown; restarts?: unknown; running?: unknown; selectedTag?: unknown; upTotal?: unknown; version?: unknown; };
   "settings.error": { message?: unknown; };
   "settings.saved": { editId?: unknown; message?: unknown; };
   "settings.state": { approvedTools?: unknown; catalog?: unknown; local?: unknown; permissionConfirm?: unknown; providers?: unknown; selectedConnectionId?: unknown; selectedModelId?: unknown; };

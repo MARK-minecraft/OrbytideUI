@@ -1,12 +1,20 @@
 'use strict';
 /* ---------- 设置面板 ---------- */
 function openSettings(page = 'models') {
+  if (page === 'proxy' && state.proxyAvailable === false) {
+    showToast('本构建未附带代理组件');
+    return;
+  }
   $('#settingsScrim').hidden = false;
   switchPage(page);
   post('settings.open');
 }
 function closeSettings() { $('#settingsScrim').hidden = true; editingId = null; draft = null; }
 function switchPage(page) {
+  if (page === 'proxy' && state.proxyAvailable === false) {
+    showToast('本构建未附带代理组件');
+    return;
+  }
   $$('[data-nav]').forEach(b => b.classList.toggle('on', b.dataset.nav === page));
   $('#paneModels').classList.toggle('hidden', page !== 'models');
   $('#paneGeneral').classList.toggle('hidden', page !== 'general');

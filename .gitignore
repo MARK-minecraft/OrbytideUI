@@ -22,6 +22,11 @@ webview2-profile/
 *.log
 crash/
 
+# --------------------------------------------------------------- probe scratch
+# Headless probes create GUID-named roots under their own folder. Cleanup is best effort;
+# ignore the leftovers so a failed run never dirties the worktree.
+tools/**/probe-*/
+
 # ------------------------------------------------------------------ npm debris
 node_modules/
 

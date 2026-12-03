@@ -21,7 +21,10 @@ internal static class CrashReporter
     public static void Configure(string root)
     {
         dataRoot = root;
-        Directory = Path.Combine(root, "crash");
+        // W3-2: crash reports, the daily log and the per-launch log share one folder so the
+        // user only has to send one directory when something goes wrong.
+        LogCenter.Configure(root);
+        Directory = LogCenter.Directory;
         try
         {
             System.IO.Directory.CreateDirectory(Directory);
@@ -29,6 +32,50 @@ internal static class CrashReporter
         catch (Exception exception)
         {
             PrototypeLog.Write($"Creating the crash folder failed: {exception.Message}");
+        }
+
+        // Bring reports from the old <root>\crash folder into the single log folder. Losing an
+        // unseen report would mean the user never learns why the app died last time.
+        try
+        {
+            var legacy = Path.Combine(root, "crash");
+            if (System.IO.Directory.Exists(legacy))
+            {
+                foreach (var file in System.IO.Directory.EnumerateFiles(legacy))
+                {
+                    var target = Path.Combine(Directory, Path.GetFileName(file));
+                    try
+                    {
+                        if (!File.Exists(target))
+                        {
+                            File.Move(file, target);
+                        }
+                    }
+                    catch
+                    {
+                        // A report under lock can be picked up on the next launch.
+                    }
+                }
+
+                // Leave the old folder in place: Windows can deny its deletion while an
+                // antivirus still enumerates it, and the user may have put other files there.
+                // As long as no crash report is left behind, the migration did its job.
+                try
+                {
+                    if (System.IO.Directory.EnumerateFileSystemEntries(legacy).Any())
+                    {
+                        PrototypeLog.Write("Old crash folder kept: it still holds other files.");
+                    }
+                }
+                catch (Exception exception)
+                {
+                    PrototypeLog.Write($"Inspecting the old crash folder failed: {exception.Message}");
+                }
+            }
+        }
+        catch (Exception exception)
+        {
+            PrototypeLog.Write($"Migrating old crash reports failed: {exception.Message}");
         }
     }
 
@@ -195,23 +242,7 @@ internal static class CrashReporter
         return builder.ToString();
     }
 
-    private static string TailLog(int lines)
-    {
-        try
-        {
-            var log = Path.Combine(AppContext.BaseDirectory, $"launch-{Environment.ProcessId}.log");
-            if (!File.Exists(log))
-            {
-                return "(no per-launch log)";
-            }
-
-            return string.Join(Environment.NewLine, File.ReadLines(log).TakeLast(lines));
-        }
-        catch (Exception exception)
-        {
-            return $"(log unavailable: {exception.Message})";
-        }
-    }
+    private static string TailLog(int lines) => LogCenter.Tail(lines);
 
     private static void TryWriteDump(string path)
     {

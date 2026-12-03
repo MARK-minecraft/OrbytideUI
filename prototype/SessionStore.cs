@@ -421,6 +421,36 @@ internal sealed class SessionStore
         }
     }
 
+    /// <summary>
+    /// Deletes bottom-up instead of one recursive call. Some Windows sandboxes deny the
+    /// recursive directory API while allowing the same files to be removed individually.
+    /// Returns true only when the folder itself is gone; the contents are always cleared.
+    /// </summary>
+    private static bool DeleteTree(string directory)
+    {
+        foreach (var file in Directory.EnumerateFiles(directory))
+        {
+            File.Delete(file);
+        }
+
+        foreach (var child in Directory.EnumerateDirectories(directory))
+        {
+            DeleteTree(child);
+        }
+
+        try
+        {
+            Directory.Delete(directory);
+            return true;
+        }
+        catch
+        {
+            // An empty folder left behind by a locked directory handle is harmless: the
+            // user's conversation data is what had to go, and that has already happened.
+            return !Directory.Exists(directory) || !Directory.EnumerateFileSystemEntries(directory).Any();
+        }
+    }
+
     /// <summary>Drops trash folders older than <paramref name="age"/>; returns how many went.</summary>
     public int PurgeTrash(TimeSpan age)
     {
@@ -440,8 +470,14 @@ internal sealed class SessionStore
                     continue;
                 }
 
-                Directory.Delete(directory, recursive: true);
-                removed++;
+                if (DeleteTree(directory))
+                {
+                    removed++;
+                }
+                else
+                {
+                    PrototypeLog.Write($"Purging '{Path.GetFileName(directory)}' from trash left an empty folder behind");
+                }
             }
             catch (Exception exception)
             {

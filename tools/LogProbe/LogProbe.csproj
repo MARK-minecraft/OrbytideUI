@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>LogProbe</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="..\..\prototype\LogCenter.cs" Link="LogCenter.cs" />
+    <Compile Include="..\..\prototype\CrashReporter.cs" Link="CrashReporter.cs" />
+    <Compile Include="..\..\prototype\DataRoot.cs" Link="DataRoot.cs" />
+    <Compile Include="..\..\prototype\FeatureFlags.cs" Link="FeatureFlags.cs" />
+  </ItemGroup>
+</Project>

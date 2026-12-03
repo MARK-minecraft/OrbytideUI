@@ -5,7 +5,7 @@
 
 ## 0.1 进度（2026-11-22）
 
-M1 六个工单与 M2 的 W2-1～W2-7 代码已落地，构建 0 警告 0 错误；`tools\run-tests.ps1` 一条命令 **222 项全 PASS**（IpcProbe 28 · AgentTools 65 · Session 48 · Web 81，另加 IpcGen 同步检查）。`MainWindow.xaml.cs` 已从 3,419 行降到 628 行。发布包内附 `LICENSE.txt`（AGPL-3.0）与 `licenses\`（13 个文件，覆盖 CLR / WebView2 / Node / sing-box / AnythingLLM / NuGet 依赖）。仓库以 `desktop\` 为根，已推送至 GitHub（见 0.2.8、0.2.9）。
+M1、M2（W2-1～W2-7）、M3（W3-1～W3-4）代码均已落地，构建 0 警告 0 错误；`tools\run-tests.ps1` 一条命令 **255 项全 PASS**（IpcProbe 28 · AgentTools 65 · Session 48 · Log 22 · Proxy 4 · Web 88，另加 IpcGen 同步检查）。`MainWindow.xaml.cs` 已从 3,419 行降到 628 行。发布包内附 `LICENSE.txt`（AGPL-3.0）与 `licenses\`（13 个文件，覆盖 CLR / WebView2 / Node / sing-box / AnythingLLM / NuGet 依赖）。仓库以 `desktop\` 为根，已推送至 GitHub（见 0.2.8、0.2.9）。
 
 | 工单 | 状态 | 落地位置 | 说明 |
 | --- | --- | --- | --- |
@@ -168,7 +168,7 @@ M1 六个工单与 M2 的 W2-1～W2-7 代码已落地，构建 0 警告 0 错误
 | `prototype/web/ipc.d.ts` | TS 联合类型与载荷 interface |
 | `tools/IpcGen` | 两个生成文件的渲染器，`--check` 检测过期 |
 | `tools/IpcProbe` | 28 项：四个来源交叉核对，含逐字段比对、拆文件与 CSP 断言 |
-| `tools/run-tests.ps1` | 五个步骤统一入口，222 项 / 20–70 秒 |
+| `tools/run-tests.ps1` | 七个步骤统一入口，255 项 / 约 20 秒 |
 
 **探针当场抓到的事**：手写契约时漏了 14 个字段，包括 `chat.delta.requestId`、`agent.tool.output`、`compact.started.beforeTokens`——这些都是真实载荷。回填后全绿。这正是把字段核对放进探针的理由。
 
@@ -194,7 +194,19 @@ M1 六个工单与 M2 的 W2-1～W2-7 代码已落地，构建 0 警告 0 错误
 
 **偏差**：`style-src` 还是留了 `unsafe-inline`。动态模板里有约 90 处行内 `style`，要彻底去掉得把模板改成 `class` + CSS 变量；那会同时改动消毒白名单与大批模板，风险高于本次拆文件的收益。脚本侧已经完全没有 inline / eval。
 
-**探针配套**：`WebProbe` 现在按 `<script src>` 顺序把外部脚本内联进 jsdom（jsdom 不抓外部资源），并新增 7 项布局/CSP 断言；`IpcProbe` 改为扫描 `web/js/**/*.js` 找 `case`，新增「页面无内联脚本」「CSP 禁止 inline/eval」两项。总计 222 项全 PASS。
+**探针配套**：`WebProbe` 现在按 `<script src>` 顺序把外部脚本内联进 jsdom（jsdom 不抓外部资源），并新增 7 项布局/CSP 断言；`IpcProbe` 改为扫描 `web/js/**/*.js` 找 `case`，新增「页面无内联脚本」「CSP 禁止 inline/eval」两项。
+
+### 0.2.11 M3 收尾（2026-12-03）
+
+**W3-1 测试矩阵**：`run-tests.ps1` 七个步骤（IpcGen --check + Ipc + AgentTools + Session + Log + Proxy + Web），**255 项**；`.vscode/tasks.json` 13 个任务（build / publish / deploy / 六个 test / publish-core / installer-check）。
+
+**W3-2 日志中心**：新增 `LogCenter.cs`，`PrototypeLog` 与 `CrashReporter` 都写进 `<dataRoot>\logs`：`app-yyyyMMdd.log` 是运行日志，`launch-<pid>.log` 保留“前任占住日志”时的取证能力，`crash-*.log/.dmp` 同目录。启动时按 7 天轮转，显式 `Prune()` 强制扫描；旧 `<root>\crash` 的报告自动搬入。`app.openLogs` 指向同一个文件夹。`LogProbe` 22 项。
+
+**W3-3 安装器**：`installer/OrbytideUI.iss`（Inno Setup 6.3+）。per-user 安装到 `%LocalAppData%\Programs\OrbytideUI`；`AppMutex=Local\OrbytideUI.Instance` 与单实例互斥量一致，升级时先关旧实例；检测三个 WebView2 注册表位置，缺失则用 `DownloadTemporaryFile` 拉 Evergreen 引导程序静默安装，失败则打开下载页并提示；`[UninstallDelete]` 只清 `webview2-profile`/`logs`/`app-data`，用户数据留在 `%LocalAppData%\OrbytideUI`。`build-installer.ps1 -Check` 可在没有 Inno Setup 的机器上校验结构与已发布产物；本机确实没装 Inno Setup，**未编译 .exe，需真机验证**。
+
+**W3-4 代理栈可选化**：六个源码文件 `git mv` 到 `extensions/proxy/`，csproj 用 `<Compile Include="..\extensions\proxy\*.cs">` 仍参与编译（`ProxyHttp` 被聊天 HTTP 客户端使用）。运行时由 `ProxyExtensions.Available` 检查 `singbox/sing-box.exe`：缺失则不碰系统代理、不启动进程、所有 `proxy.*` 命令回真实 `proxy.state`；页面隐藏网络面板与「代理」入口，直接调用也只弹提示。`publish-core.ps1` 生成不带二进制的核心包：**257.1 MB → 169.8 MB（-34%）**，超过计划要求的 15%。`ProxyProbe` 4 项 + `WebProbe` 新增 7 项 UI 断言。
+
+**与计划的偏差**：计划写"宿主按目录存在与否加载"，实际是**源码仍编译、按二进制存在与否启用**。理由：`ProxyHttp` 是聊天网络层的一部分，运行时动态加载六个类型需要一个插件边界，收益不抵风险；二进制才是体积的大头，去掉它已达成 34% 的目标。
 
 ## 0.3 先对齐三个事实（评审里过时的假设）
 
@@ -457,22 +469,22 @@ M1 六个工单与 M2 的 W2-1～W2-7 代码已落地，构建 0 警告 0 错误
 3. 前端开发期：`handleMessage` 的 `default` 用生成的清单区分"宿主发了未声明的名字"与"页面没接住已声明的名字"，仅 `?debug=1` 告警；`ipc.error` 一律 `console.warn` 并带命令名。
 4. 后端未知 `type` → `Send("ipc.error", new { type, message })` 并写日志，不再是笼统的 `error`。
 
-**验收**：改字段 / 加参数 / 打错事件名 → `IpcProbe` 失败；未知事件有回执。`run-tests.ps1` 222 项全 PASS。
+**验收**：改字段 / 加参数 / 打错事件名 → `IpcProbe` 失败；未知事件有回执。`run-tests.ps1` 255 项全 PASS。
 
 ### W2-7 前端拆文件（✅ 代码完成，落地见 0.2.10）
 
 `web/index.html` 3,491 行 → 130 行骨架 + 14 个 classic script + 4 个样式表；同时落 CSP。
 
-**验收**：每个 JS/CSS 文件 < 500 行（最大 `panels/settings.js` 376 行）；`script-src 'self'` 无 `unsafe-inline`/`unsafe-eval`；`WebProbe` 按同序在 jsdom 里跑真实脚本，222 项全 PASS。
+**验收**：每个 JS/CSS 文件 < 500 行（最大 `panels/settings.js` 376 行）；`script-src 'self'` 无 `unsafe-inline`/`unsafe-eval`；`WebProbe` 按同序在 jsdom 里跑真实脚本，255 项全 PASS。
 
 ## 4. M3 · 能长（4 个工单，约 9 人日）
 
 | 工单 | 步骤要点 | 验收 |
 | --- | --- | --- |
-| W3-1 测试矩阵（2d，部分完成） | ✅ `desktop/tools/run-tests.ps1` 已统一 5 个步骤 / 222 项；已含 `IpcProbe`、`AgentToolsProbe`、`SessionProbe`、`WebProbe`。剩余：接 `.vscode/tasks.json`、日志轮转专项断言 | 一条命令全绿，失败输出差异 |
-| W3-2 日志中心（1d） | 日志统一到 `<dataRoot>/logs/app-yyyyMMdd.log`，7 天轮转；崩溃日志同目录；设置页「打开日志目录」 | 用户只需发一个文件夹 |
-| W3-3 安装器（3d） | Inno Setup；**检测 WebView2 递增版**（注册表 `EdgeUpdate\Clients\{F3017226-…}`），缺失则内置 Evergreen 引导安装；安装到固定路径；升级前关进程（互斥量探测）；卸载清 `webview2-profile` | 干净 Win10 虚拟机装完即用 |
-| W3-4 代理栈剥离（3d） | `SingBoxManager/ProxyModels/ProxyStore/SystemProxy` → `desktop/extensions/proxy`，宿主按目录存在与否加载；设置页无组件时隐藏入口 | 主包体积下降 ≥ 15%，未装组件零报错 |
+| W3-1 测试矩阵（2d，✅ 落地见 0.2.11） | `desktop/tools/run-tests.ps1` 统一 7 个步骤 / 255 项；`.vscode/tasks.json` 13 个任务 | 一条命令全绿，失败输出差异 |
+| W3-2 日志中心（1d，✅ 落地见 0.2.11） | `LogCenter` 统一 `<dataRoot>/logs`，7 天轮转，崩溃同目录；设置页「打开日志目录」 | 用户只需发一个文件夹 |
+| W3-3 安装器（3d，✅ 脚本落地见 0.2.11） | `installer/OrbytideUI.iss`：per-user 固定路径、`AppMutex`、WebView2 检测 + Evergreen 引导、卸载清 profile；本机无 Inno Setup，无法编译 | 干净 Win10 虚拟机装完即用（待真机） |
+| W3-4 代理栈剥离（3d，✅ 落地见 0.2.11） | 六个代理源码 → `extensions/proxy`；按 `sing-box.exe` 是否存在决定是否加载；无组件时隐藏入口、命令回真实状态 | 核心包 257→170 MB（**-34%**），无组件零报错 |
 
 ## 5. 里程碑验收脚本
 

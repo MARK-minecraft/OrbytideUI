@@ -1,0 +1,127 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "build",
+      "type": "shell",
+      "command": "dotnet build prototype/NativeAssistantPrototype.csproj --nologo",
+      "group": { "kind": "build", "isDefault": true },
+      "problemMatcher": "$msCompile"
+    },
+    {
+      "label": "publish",
+      "type": "shell",
+      "command": "dotnet publish prototype/NativeAssistantPrototype.csproj -c Release -o prototype/publish/fresh-build --nologo",
+      "group": "build",
+      "problemMatcher": "$msCompile"
+    },
+    {
+      "label": "deploy to publish/current",
+      "type": "process",
+      "command": "powershell.exe",
+      "args": [
+        "-NoProfile",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-File",
+        "${workspaceFolder}/prototype/launch-fresh.ps1",
+        "-NoLaunch"
+      ],
+      "dependsOn": "publish",
+      "problemMatcher": []
+    },
+    {
+      "label": "test: all",
+      "type": "process",
+      "command": "powershell.exe",
+      "args": [
+        "-NoProfile",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-File",
+        "${workspaceFolder}/tools/run-tests.ps1"
+      ],
+      "group": { "kind": "test", "isDefault": true },
+      "problemMatcher": []
+    },
+    {
+      "label": "test: ipc",
+      "type": "shell",
+      "command": "dotnet run --project tools/IpcProbe --nologo -v q",
+      "group": "test",
+      "problemMatcher": []
+    },
+    {
+      "label": "test: tools and context",
+      "type": "shell",
+      "command": "dotnet run --project tools/AgentToolsProbe --nologo -v q",
+      "group": "test",
+      "problemMatcher": []
+    },
+    {
+      "label": "test: sessions",
+      "type": "shell",
+      "command": "dotnet run --project tools/SessionProbe --nologo -v q",
+      "group": "test",
+      "problemMatcher": []
+    },
+    {
+      "label": "test: logs",
+      "type": "shell",
+      "command": "dotnet run --project tools/LogProbe --nologo -v q",
+      "group": "test",
+      "problemMatcher": []
+    },
+    {
+      "label": "test: proxy extension",
+      "type": "shell",
+      "command": "dotnet run --project tools/ProxyProbe --nologo -v q",
+      "group": "test",
+      "problemMatcher": []
+    },
+    {
+      "label": "publish: core (no sing-box)",
+      "type": "process",
+      "command": "powershell.exe",
+      "args": [
+        "-NoProfile",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-File",
+        "${workspaceFolder}/prototype/publish-core.ps1"
+      ],
+      "group": "build",
+      "problemMatcher": []
+    },
+    {
+      "label": "installer: check",
+      "type": "process",
+      "command": "powershell.exe",
+      "args": [
+        "-NoProfile",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-File",
+        "${workspaceFolder}/installer/build-installer.ps1",
+        "-Check"
+      ],
+      "problemMatcher": []
+    },
+    {
+      "label": "test: web",
+      "type": "shell",
+      "command": "node tools/WebProbe/probe.mjs",
+      "options": { "cwd": "${workspaceFolder}" },
+      "group": "test",
+      "problemMatcher": []
+    },
+    {
+      "label": "test: single instance",
+      "type": "shell",
+      "command": "dotnet run --project tools/InstanceProbe --nologo -v q -- hold",
+      "detail": "保持首实例；另开一个终端跑 signal 或 steal",
+      "group": "test",
+      "problemMatcher": []
+    }
+  ]
+}

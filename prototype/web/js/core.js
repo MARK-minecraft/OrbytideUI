@@ -4,7 +4,7 @@ const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
 const app = $('#app');
 const bridge = window.chrome && window.chrome.webview;
 
-const state = { providers: [], selectedConnectionId: '', selectedModelId: '', local: {}, catalog: {}, proxy: null, delays: {}, proxyLog: '', workspace: { root: '', files: [] }, ide: null, mode: 'chat', page: 'chat', vault: 'setup', dataRoot: '', permissionConfirm: true, approvedTools: [] };
+const state = { providers: [], selectedConnectionId: '', selectedModelId: '', local: {}, catalog: {}, proxy: null, delays: {}, proxyLog: '', workspace: { root: '', files: [] }, ide: null, mode: 'chat', page: 'chat', vault: 'setup', dataRoot: '', permissionConfirm: true, approvedTools: [], proxyAvailable: true };
 let activeMaxInput = 0;
 let budgetEstimated = false;
 let costPriced = true;
