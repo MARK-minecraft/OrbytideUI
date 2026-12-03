@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>IpcGen</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- Link the table rather than referencing the WPF app: the generator needs one file and no UI. -->
+    <Compile Include="..\..\prototype\Ipc\Contracts.cs" Link="Contracts.cs" />
+  </ItemGroup>
+</Project>

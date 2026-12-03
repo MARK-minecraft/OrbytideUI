@@ -9,11 +9,12 @@ A Windows desktop shell for chat and agent work: WPF host, WebView2 UI, a tool l
 ```
 desktop\
 ├─ prototype\     应用本体（WPF + WebView2，自包含 .NET 8）
-│  ├─ web\        前端（单文件 index.html，下一步拆分）
+│  ├─ Ipc\        桥接契约（Contracts.cs，唯一真源）
+│  ├─ web\        前端（单文件 index.html + 生成的 ipc.generated.js）
 │  ├─ prompts\    系统提示词（数据，不是代码）
 │  ├─ licenses\   随包分发的第三方许可
 │  └─ singbox\    sing-box 的许可与说明（二进制不入库）
-└─ tools\         无头探针：AgentTools / Session / Web / Instance
+└─ tools\         无头探针：Ipc / AgentTools / Session / Web / Instance，外加 IpcGen 与 run-tests.ps1
 ```
 
 ## 跑起来
@@ -52,6 +53,7 @@ dotnet run   --project .\prototype\NativeAssistantPrototype.csproj
 | --- | --- |
 | `MainWindow.xaml.cs` | 字段、构造、窗口生命周期、WebView2 宿主、诊断、`Send` / `Post`、导出 |
 | `IpcRouter.cs` | 唯一的 `WebMessageReceived` switch，新增命令只改这一处 |
+| `Ipc\Contracts.cs` | 桥接词汇表：63 个事件 + 67 个命令，名称、方向、载荷字段 |
 | `ChatPipeline.cs` | 发送、流式、重试、压缩、`chat.done` 收尾、成本 |
 | `ToolRuntime.cs` | 工具审批闸门与确认卡数据 |
 | `AgentContext.cs` | 三段式上下文（assistant 原文 + `<tool_response>`）与压缩 |
@@ -64,18 +66,34 @@ dotnet run   --project .\prototype\NativeAssistantPrototype.csproj
 
 数据都在 `%LocalAppData%\OrbytideUI`（不可写时退回程序目录下的 `app-data`），迁移整个目录即可；源码目录里不落任何用户数据。
 
+## 桥接契约
+
+前后端之间 130 个名字写在 `prototype\Ipc\Contracts.cs` 一张表里，`tools\IpcGen` 把它转成两个文件：
+
+- `web\ipc.generated.js` — 名称与字段清单，页面启动时读取，`?debug=1` 下据此区分「宿主发了未声明的名字」与「页面没接住已声明的名字」
+- `web\ipc.d.ts` — 同样的信息写成 TypeScript 类型，将来前端迁 TS 时直接用
+
+改契约的顺序是：先改 `Contracts.cs`，再 `dotnet run --project .\tools\IpcGen`，然后写代码。`tools\IpcProbe` 会核对四个来源——源码里的 `Send`/`Post`、`IpcRouter` 的 `case`、页面的 `case`、生成文件——任何一边对不上就失败，所以漏改会被测出来而不是上线上才发现。
+
 ## 测试
 
-四个探针都是无头运行，不弹窗、不需要 GPU：
-
 ```powershell
-dotnet run --project .\tools\AgentToolsProbe   # 工具解析、权限、上下文、成本（65 项）
-dotnet run --project .\tools\SessionProbe      # 会话索引、迁移、回收站、搜索（48 项）
-node .\tools\WebProbe\probe.mjs                # 前端渲染、消毒、确认卡、会话列表（66 项，先 npm i）
-dotnet run --project .\tools\InstanceProbe     # 单实例：hold / signal / steal
+.\tools\run-tests.ps1            # 全部，约 70 秒，213 项
+.\tools\run-tests.ps1 -Quiet     # 只看汇总表
+.\tools\run-tests.ps1 -Only IpcProbe,WebProbe
 ```
 
-前端探针用 jsdom 直接加载 `prototype\web\index.html`，断言的是真实 DOM 与真实 `postMessage` 载荷。
+五个步骤都是无头运行，不弹窗、不需要 GPU：
+
+| 步骤 | 内容 |
+| --- | --- |
+| `IpcGen --check` | 生成文件是否与契约表同步 |
+| `IpcProbe`（26 项） | 名称与字段在四个来源之间是否一致 |
+| `AgentToolsProbe`（65 项） | 工具解析、权限闸门、上下文压缩、token 预算、请求台账、成本 |
+| `SessionProbe`（48 项） | 会话索引、旧索引迁移、回收站、重名、搜索性能 |
+| `WebProbe`（74 项） | jsdom 里跑真实页面：消毒、渲染、确认卡、会话列表、IPC 契约 |
+
+`InstanceProbe` 需要真实互斥量，单独跑：`dotnet run --project .\tools\InstanceProbe -- hold|signal|steal`。
 
 ## 可选组件（不进仓库）
 

@@ -5,7 +5,7 @@
 
 ## 0.1 进度（2026-11-22）
 
-M1 六个工单与 M2 的 W2-1～W2-5 代码已落地，构建 0 警告 0 错误；三个探针共 **182 项全 PASS**（AgentTools 65 · Web 69 · Session 48）。`MainWindow.xaml.cs` 已从 3,419 行降到 628 行。发布包内附 `LICENSE.txt`（AGPL-3.0）与 `licenses\`（13 个文件，覆盖 CLR / WebView2 / Node / sing-box / AnythingLLM / NuGet 依赖）。仓库已按 `desktop\` 为根整理成可直接推送的状态（见 0.2.8）。
+M1 六个工单与 M2 的 W2-1～W2-6 代码已落地，构建 0 警告 0 错误；`tools\run-tests.ps1` 一条命令 **213 项全 PASS**（IpcProbe 26 · AgentTools 65 · Session 48 · Web 74，另加 IpcGen 同步检查）。`MainWindow.xaml.cs` 已从 3,419 行降到 628 行。发布包内附 `LICENSE.txt`（AGPL-3.0）与 `licenses\`（13 个文件，覆盖 CLR / WebView2 / Node / sing-box / AnythingLLM / NuGet 依赖）。仓库以 `desktop\` 为根，已推送至 GitHub（见 0.2.8、0.2.9）。
 
 | 工单 | 状态 | 落地位置 | 说明 |
 | --- | --- | --- | --- |
@@ -155,7 +155,24 @@ M1 六个工单与 M2 的 W2-1～W2-5 代码已落地，构建 0 警告 0 错误
 | `README.md` | 重写。旧版还写着 WinUI 3、"没有编辑文件和执行代码的工具"，与现状完全脱节 |
 | 未纳入 | `MainWindow.xaml.cs.bak`（141 KB 陈旧备份，已 ignore，建议删）、两个 87 MB zip |
 
-**已知待办**：`git config user.name/user.email` 全局为空，首次 commit 会失败；远程仓库尚未创建。
+**已完成（2026-11-22）**：全局身份 `FuSkyCi <xb111201@outlook.com>`、`credential.helper=manager`；首个提交 `a12fb59`，已推送 `https://github.com/MARK-minecraft/OrbytideUI`（public / main / AGPL-3.0）。
+
+### 0.2.9 IPC 契约与统一测试入口（2026-12-03）
+
+**与规划的一处偏差**：原计划把 48 个事件写成 48 个 `record`，再反射生成类型。实际落地为**一张 `IpcMessage` 表**：130 条（63 事件 + 67 命令）名字、方向、载荷字段。理由：现有 `Send`/`Post` 用的是匿名对象，改成 record 要动一百多处调用点；表的做法保留了同样的防漂移能力，而 `IpcProbe` 逐字段比对的严格程度并不比 record 低。代价是类型粒度到"字段名"为止，字段类型仍是 `unknown`，等前端迁 TS 时再补。
+
+| 文件 | 作用 |
+| --- | --- |
+| `prototype/Ipc/Contracts.cs` | 唯一真源；`Find` / `IsKnown` / `ToWebNames` / `ToHostNames` |
+| `prototype/web/ipc.generated.js` | 运行时清单，`window.IPC.isEvent/isCommand/fieldsOf` |
+| `prototype/web/ipc.d.ts` | TS 联合类型与载荷 interface |
+| `tools/IpcGen` | 两个生成文件的渲染器，`--check` 检测过期 |
+| `tools/IpcProbe` | 26 项：四个来源交叉核对，含逐字段比对 |
+| `tools/run-tests.ps1` | 五个步骤统一入口，213 项 / 69 秒 |
+
+**探针当场抓到的事**：手写契约时漏了 14 个字段，包括 `chat.delta.requestId`、`agent.tool.output`、`compact.started.beforeTokens`——这些都是真实载荷。回填后全绿。这正是把字段核对放进探针的理由。
+
+**验收**：乱改事件名、给命令加参数、删掉页面处理分支、改完契约不重新生成 → 测试必红。
 
 ## 0.3 先对齐三个事实（评审里过时的假设）
 
@@ -411,22 +428,14 @@ M1 六个工单与 M2 的 W2-1～W2-5 代码已落地，构建 0 警告 0 错误
 
 **验收**：`MainWindow.xaml.cs` 行数达标；`dotnet build` 时间不增；第 7 节清单全过。
 
-### W2-6 IPC 契约（1 人日，部分落地）
+### W2-6 IPC 契约（✅ 代码完成，落地见 0.2.9）
 
-**已落地（2026-11-22）**：第 3、4 条。
+1. `Ipc/Contracts.cs`：一张表列出 **63 个 host→web 事件 + 67 个 web→host 命令**，名称、方向、载荷字段。没有为每个消息建一个 `record`——见 0.2.9 的偏差说明。
+2. `desktop/tools/IpcGen`：链接同一份 `Contracts.cs`，生成 `web/ipc.generated.js`（运行时名称/字段清单）与 `web/ipc.d.ts`（TS 类型）；`--check` 检测过期。
+3. 前端开发期：`handleMessage` 的 `default` 用生成的清单区分"宿主发了未声明的名字"与"页面没接住已声明的名字"，仅 `?debug=1` 告警；`ipc.error` 一律 `console.warn` 并带命令名。
+4. 后端未知 `type` → `Send("ipc.error", new { type, message })` 并写日志，不再是笼统的 `error`。
 
-- 后端未知 `type` → `Send("ipc.error", new { type, message })` 并写日志，不再是笼统的 `error`（前端只当 toast 弹一句"未知命令"，看不到是哪个）。
-- 前端 `handleMessage` 补 `default`：`document.documentElement.dataset.debug === '1'` 时 `console.warn` 未处理事件，生产静默；`ipc.error` 一律 `console.warn` 并带上命令名。
-- `WebProbe` 新增 3 项：`ipc.error` 报出命令名 / debug 模式告警 / 生产静默。
-
-**未落地**：第 1 条 `Ipc/Contracts.cs` 的 48 个 record、第 2 条 `IpcGen` 生成 `web/ipc.d.ts`。这两条是"字段改名能被编译期发现"的核心，仍欠约 0.7 人日。
-
-1. `Ipc/Contracts.cs`：48 个事件 → `record` 定义（后端单向 `record XxxEvent`，前端→后端 `record XxxRequest`）。
-2. `desktop/tools/IpcGen`：读取 `Contracts.cs` 反射生成 `web/ipc.d.ts` + `web/ipc.js`（`export const events = {...}`），构建前跑一次。
-3. 前端开发期：`expectHandler('chat.delta')` 在 `handleMessage` 里校验未知事件并 `console.warn`，生产静默。
-4. 后端 `IpcRouter.Dispatch` 对未知 `type` 回 `ipc.error`（现在是静默丢弃）。
-
-**验收**：故意改一个字段名 → 前端 TS 报错 / 开发期 warn；未知事件有回执。
+**验收**：改字段 / 加参数 / 打错事件名 → `IpcProbe` 失败；未知事件有回执。`run-tests.ps1` 213 项全 PASS。
 
 ### W2-7 前端拆文件（1.5 人日）
 
@@ -438,7 +447,7 @@ M1 六个工单与 M2 的 W2-1～W2-5 代码已落地，构建 0 警告 0 错误
 
 | 工单 | 步骤要点 | 验收 |
 | --- | --- | --- |
-| W3-1 测试矩阵（2d） | `AgentToolsProbe`（已有 11 项）+ `ContextProbe`（W2-2）+ `SessionStoreTests` + `PermissionTests`；统一 `desktop/tools/run-tests.ps1`，接 `.vscode/tasks.json` | 一条命令全绿，失败输出差异 |
+| W3-1 测试矩阵（2d，部分完成） | ✅ `desktop/tools/run-tests.ps1` 已统一 5 个步骤 / 213 项；已含 `IpcProbe`、`AgentToolsProbe`、`SessionProbe`、`WebProbe`。剩余：接 `.vscode/tasks.json`、日志轮转专项断言 | 一条命令全绿，失败输出差异 |
 | W3-2 日志中心（1d） | 日志统一到 `<dataRoot>/logs/app-yyyyMMdd.log`，7 天轮转；崩溃日志同目录；设置页「打开日志目录」 | 用户只需发一个文件夹 |
 | W3-3 安装器（3d） | Inno Setup；**检测 WebView2 递增版**（注册表 `EdgeUpdate\Clients\{F3017226-…}`），缺失则内置 Evergreen 引导安装；安装到固定路径；升级前关进程（互斥量探测）；卸载清 `webview2-profile` | 干净 Win10 虚拟机装完即用 |
 | W3-4 代理栈剥离（3d） | `SingBoxManager/ProxyModels/ProxyStore/SystemProxy` → `desktop/extensions/proxy`，宿主按目录存在与否加载；设置页无组件时隐藏入口 | 主包体积下降 ≥ 15%，未装组件零报错 |

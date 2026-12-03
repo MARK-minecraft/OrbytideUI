@@ -406,6 +406,8 @@ body.has-dl .toast{bottom:184px}
 <div id="noticeStack" aria-live="polite"></div>
 <div class="toast" id="toast" role="status"></div>
 
+<!-- Generated from prototype/Ipc/Contracts.cs by tools/IpcGen; see README. Must load first. -->
+<script src="ipc.generated.js"></script>
 <script>
 'use strict';
 const $ = (selector, root = document) => root.querySelector(selector);
@@ -3107,10 +3109,14 @@ function handleMessage(event) {
       break;
     case 'error': showToast(payload.message || '操作失败'); break;
     default:
-      // A typo in an event name used to vanish without a trace. Silent in production, loud when
-      // the page is opened with ?debug=1 (or `document.documentElement.dataset.debug = '1'`).
+      // A typo in an event name used to vanish without a trace. Silent in production, precise
+      // when the page is opened with ?debug=1: the generated contract tells the two failures
+      // apart — the host sent something undeclared, or the page forgot to handle what is declared.
       if (document.documentElement.dataset.debug === '1') {
-        console.warn(`[ipc] 未处理的事件: ${type}`);
+        const declared = window.IPC && window.IPC.isEvent(type);
+        console.warn(declared
+          ? `[ipc] ${type} 已在契约中声明，但页面没有对应的处理分支`
+          : `[ipc] ${type} 未在 Ipc/Contracts.cs 中声明`);
       }
       break;
   }

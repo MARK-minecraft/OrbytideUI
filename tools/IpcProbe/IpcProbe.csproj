@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>IpcProbe</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- The contract itself, and the renderer, so a stale generated file is detected in-process. -->
+    <Compile Include="..\..\prototype\Ipc\Contracts.cs" Link="Contracts.cs" />
+    <Compile Include="..\IpcGen\Artifacts.cs" Link="Artifacts.cs" />
+  </ItemGroup>
+</Project>

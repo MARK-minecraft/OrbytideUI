@@ -13,7 +13,12 @@ import { JSDOM } from 'jsdom';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const target = path.resolve(here, process.argv[2] || '../../prototype/web/index.html');
-const html = fs.readFileSync(target, 'utf8');
+
+// jsdom does not fetch <script src>, so the generated contract is inlined the same way the
+// WebView2 host would have served it. That way the page really runs against the real table.
+const contract = fs.readFileSync(path.join(path.dirname(target), 'ipc.generated.js'), 'utf8');
+const html = fs.readFileSync(target, 'utf8')
+  .replace('<script src="ipc.generated.js"></script>', `<script>\n${contract}\n</script>`);
 
 let failures = 0;
 const check = (name, condition, detail = '') => {
@@ -170,6 +175,12 @@ check('licence button asks the host to open the folder',
       JSON.stringify(licenceSent));
 
 console.log('\n[7c] IPC contract violations');
+check('generated contract is loaded', !!window.IPC && Array.isArray(window.IPC.toWeb));
+check('contract knows host events', window.IPC.isEvent('chat.delta') && window.IPC.toWeb.length > 50,
+      String(window.IPC.toWeb.length));
+check('contract knows page commands', window.IPC.isCommand('chat.send') && window.IPC.isCommand('ready'));
+check('contract knows payload keys', window.IPC.fieldsOf('chat.delta').includes('content'),
+      JSON.stringify(window.IPC.fieldsOf('chat.delta')));
 const ipcWarns = [];
 const originalWarn = console.warn;
 console.warn = (...args) => ipcWarns.push(args.join(' '));
@@ -180,6 +191,12 @@ check('ipc.error names the offending command',
 document.documentElement.dataset.debug = '1';
 window.handleMessage({ data: { type: 'ghost.event', payload: {} } });
 check('unknown event warns in debug mode', ipcWarns.some(line => line.includes('ghost.event')), JSON.stringify(ipcWarns));
+check('undeclared event says so explicitly',
+      ipcWarns.some(line => line.includes('未在 Ipc/Contracts.cs 中声明')), JSON.stringify(ipcWarns));
+
+const beforeDeclared = ipcWarns.length;
+window.handleMessage({ data: { type: 'chat.delta', payload: { content: 'hi' } } });
+check('a handled event does not warn', ipcWarns.length === beforeDeclared, JSON.stringify(ipcWarns.slice(beforeDeclared)));
 
 document.documentElement.dataset.debug = '0';
 ipcWarns.length = 0;

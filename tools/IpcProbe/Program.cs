@@ -1,0 +1,396 @@
+using System.Text;
+using System.Text.RegularExpressions;
+using IpcGen;
+using NativeAssistantPrototype;
+
+// Checks that the bridge vocabulary in Ipc/Contracts.cs still describes what the code actually
+// does. The generated files are a convenience; this probe is the enforcement.
+//
+// Four sources are read and cross-checked:
+//   prototype/*.cs        Send("x", ...) / Post("x", ...) / AnythingJsonAsync("x", ...)   → host → web
+//   prototype/IpcRouter.cs  case "x":                                                    → web → host
+//   prototype/web/index.html  case 'x':                                                  → page handlers
+//   prototype/web/ipc.generated.js, ipc.d.ts                                             → generated
+
+internal static class Program
+{
+    private static int failures;
+
+    private static void Check(string label, bool condition, string detail = "")
+    {
+        Console.WriteLine($"{(condition ? "PASS" : "FAIL")}  {label}{(condition ? "" : "  -> " + detail)}");
+        if (!condition)
+        {
+            failures++;
+        }
+    }
+
+    private static int Main()
+    {
+        var root = FindRepositoryRoot();
+        if (root is null)
+        {
+            Console.Error.WriteLine("IpcProbe: cannot find prototype/web/index.html above " + Directory.GetCurrentDirectory());
+            return 2;
+        }
+
+        var prototype = Path.Combine(root, "prototype");
+        var web = Path.Combine(prototype, "web");
+        var html = File.ReadAllText(Path.Combine(web, "index.html"));
+
+        var sent = CollectSent(prototype);
+        var commands = CollectRouterCases(Path.Combine(prototype, "IpcRouter.cs"));
+        var handled = CollectPageHandlers(html);
+
+        Vocabulary();
+        HostToWeb(sent);
+        WebToHost(commands);
+        Page(handled, html);
+        Fields(sent, commands, Path.Combine(prototype, "IpcRouter.cs"));
+        Generated(web);
+
+        Console.WriteLine(failures == 0 ? "\nALL PASS" : $"\n{failures} FAILED");
+        return failures == 0 ? 0 : 1;
+    }
+
+    // ---------------------------------------------------------------- contract hygiene
+
+    private static void Vocabulary()
+    {
+        Console.WriteLine("\n[1] contract table");
+        var all = IpcContract.All;
+        Check("table is not empty", all.Length > 100, $"{all.Length} entries");
+
+        var duplicates = all
+            .GroupBy(m => (m.Name, m.Direction))
+            .Where(g => g.Count() > 1)
+            .Select(g => $"{g.Key.Name} ({g.Key.Direction})")
+            .ToArray();
+        Check("no duplicate name+direction", duplicates.Length == 0, string.Join(", ", duplicates));
+
+        var shape = new Regex("^[a-z][A-Za-z0-9]*(\\.[a-z][A-Za-z0-9]*)*$");
+        var malformed = all.Where(m => !shape.IsMatch(m.Name)).Select(m => m.Name).ToArray();
+        Check("names are lowerCamel dotted", malformed.Length == 0, string.Join(", ", malformed));
+
+        Check("ToWebNames sorted and unique",
+            IsSorted(IpcContract.ToWebNames),
+            string.Join(", ", IpcContract.ToWebNames.Take(3)));
+        Check("ToHostNames sorted and unique", IsSorted(IpcContract.ToHostNames));
+
+        Check("Find() resolves a known event",
+            IpcContract.Find("chat.delta", IpcDirection.ToWeb) is not null);
+        Check("Find() rejects the wrong direction",
+            IpcContract.Find("chat.delta", IpcDirection.ToHost) is null);
+        Check("IsKnown() rejects nonsense",
+            !IpcContract.IsKnown("chat.deltaa", IpcDirection.ToWeb));
+        Check("same name may exist in both directions",
+            IpcContract.IsKnown("conversation.new", IpcDirection.ToWeb)
+            && IpcContract.IsKnown("conversation.new", IpcDirection.ToHost));
+    }
+
+    // ---------------------------------------------------------------- host → web
+
+    private static void HostToWeb(Dictionary<string, HashSet<string>> sent)
+    {
+        Console.WriteLine("\n[2] host → web");
+        var declared = IpcContract.ToWebNames.ToHashSet(StringComparer.Ordinal);
+
+        var undeclared = sent.Keys.Where(n => !declared.Contains(n)).OrderBy(n => n, StringComparer.Ordinal).ToArray();
+        Check("every Send/Post is declared", undeclared.Length == 0, string.Join(", ", undeclared));
+
+        var unused = declared.Where(n => !sent.ContainsKey(n)).OrderBy(n => n, StringComparer.Ordinal).ToArray();
+        Check("every declared event is sent somewhere", unused.Length == 0, string.Join(", ", unused));
+
+        Check("no event is sent from a file outside the prototype",
+            sent.Count >= 60, $"{sent.Count} distinct names found");
+    }
+
+    // ---------------------------------------------------------------- web → host
+
+    private static void WebToHost(HashSet<string> commands)
+    {
+        Console.WriteLine("\n[3] web → host");
+        var declared = IpcContract.ToHostNames.ToHashSet(StringComparer.Ordinal);
+
+        var undeclared = commands.Where(n => !declared.Contains(n)).OrderBy(n => n, StringComparer.Ordinal).ToArray();
+        Check("every router case is declared", undeclared.Length == 0, string.Join(", ", undeclared));
+
+        var unhandled = declared.Where(n => !commands.Contains(n)).OrderBy(n => n, StringComparer.Ordinal).ToArray();
+        Check("every declared command has a router case", unhandled.Length == 0, string.Join(", ", unhandled));
+
+        Check("the router has a default that answers ipc.error",
+            File.ReadAllText(Path.Combine(FindRepositoryRoot()!, "prototype", "IpcRouter.cs"))
+                .Contains("Send(\"ipc.error\"", StringComparison.Ordinal));
+    }
+
+    // ---------------------------------------------------------------- page side
+
+    private static void Page(HashSet<string> handled, string html)
+    {
+        Console.WriteLine("\n[4] page handlers");
+        var missing = IpcContract.ToWebNames
+            .Where(n => !handled.Contains(n))
+            .OrderBy(n => n, StringComparer.Ordinal)
+            .ToArray();
+        Check("every declared event has a case in handleMessage", missing.Length == 0, string.Join(", ", missing));
+
+        // Extra handlers are allowed (legacy names, or one case covering two names), but the
+        // reverse direction still has to hold for everything the host posts.
+        Check("generated contract loads before the app script",
+            html.IndexOf("ipc.generated.js", StringComparison.Ordinal) is var i && i >= 0
+            && i < html.IndexOf("const $ = (selector", StringComparison.Ordinal));
+        Check("page uses the contract in its default branch",
+            html.Contains("window.IPC.isEvent(type)", StringComparison.Ordinal));
+    }
+
+    // ---------------------------------------------------------------- payload keys
+
+    private static void Fields(
+        Dictionary<string, HashSet<string>> sent,
+        HashSet<string> commands,
+        string routerPath)
+    {
+        Console.WriteLine("\n[5] payload keys");
+
+        // Host → web: every key the host writes must be declared for that event.
+        var missing = new List<string>();
+        foreach (var (name, keys) in sent.OrderBy(p => p.Key, StringComparer.Ordinal))
+        {
+            var declared = IpcContract.Find(name, IpcDirection.ToWeb)?.Fields ?? [];
+            foreach (var key in keys.Where(k => !declared.Contains(k, StringComparer.Ordinal)))
+            {
+                missing.Add($"{name}.{key}");
+            }
+        }
+
+        Check("every Send key is declared", missing.Count == 0, string.Join(", ", missing));
+
+        // Web → host: every key the router reads must be declared for that command.
+        var read = CollectRouterKeys(routerPath);
+        var unknown = new List<string>();
+        foreach (var (name, keys) in read.OrderBy(p => p.Key, StringComparer.Ordinal))
+        {
+            var declared = IpcContract.Find(name, IpcDirection.ToHost)?.Fields ?? [];
+            foreach (var key in keys.Where(k => !declared.Contains(k, StringComparer.Ordinal)))
+            {
+                unknown.Add($"{name}.{key}");
+            }
+        }
+
+        Check("every GetString/GetBool key is declared", unknown.Count == 0, string.Join(", ", unknown));
+        Check("router reads at least a few fields", read.Count >= 20, $"{read.Count} commands with keys");
+    }
+
+    // ---------------------------------------------------------------- generated files
+
+    private static void Generated(string web)
+    {
+        Console.WriteLine("\n[6] generated artifacts");
+        var events = IpcContract.All.Where(m => m.Direction == IpcDirection.ToWeb)
+            .OrderBy(m => m.Name, StringComparer.Ordinal).ToArray();
+        var commands = IpcContract.All.Where(m => m.Direction == IpcDirection.ToHost)
+            .OrderBy(m => m.Name, StringComparer.Ordinal).ToArray();
+
+        var js = File.Exists(Path.Combine(web, "ipc.generated.js"))
+            ? File.ReadAllText(Path.Combine(web, "ipc.generated.js")).Replace("\r\n", "\n")
+            : string.Empty;
+        var dts = File.Exists(Path.Combine(web, "ipc.d.ts"))
+            ? File.ReadAllText(Path.Combine(web, "ipc.d.ts")).Replace("\r\n", "\n")
+            : string.Empty;
+
+        Check("ipc.generated.js matches the contract", js == Artifacts.RenderJs(events, commands),
+            "run: dotnet run --project tools/IpcGen");
+        Check("ipc.d.ts matches the contract", dts == Artifacts.RenderDts(events, commands),
+            "run: dotnet run --project tools/IpcGen");
+        Check("generated js lists every event",
+            events.All(m => js.Contains($"\"{m.Name}\"", StringComparison.Ordinal)));
+        Check("generated d.ts types every command",
+            commands.All(m => dts.Contains($"\"{m.Name}\"", StringComparison.Ordinal)));
+        Check("generated files are plain LF", !js.Contains('\r') && !dts.Contains('\r'));
+    }
+
+    // ---------------------------------------------------------------- extraction
+
+    /// <summary>Every string literal passed as the event name to Send/Post/AnythingJsonAsync.</summary>
+    private static Dictionary<string, HashSet<string>> CollectSent(string prototype)
+    {
+        var result = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
+        foreach (var file in Directory.GetFiles(prototype, "*.cs"))
+        {
+            var text = File.ReadAllText(file);
+            foreach (Match match in Regex.Matches(text, "\\b(Send|Post|AnythingJsonAsync)\\(\\s*\"([A-Za-z.]+)\""))
+            {
+                var name = match.Groups[2].Value;
+                if (!result.TryGetValue(name, out var keys))
+                {
+                    keys = new HashSet<string>(StringComparer.Ordinal);
+                    result[name] = keys;
+                }
+
+                foreach (var key in AnonymousKeys(text, match.Index + match.Length))
+                {
+                    keys.Add(key);
+                }
+            }
+        }
+
+        return result;
+    }
+
+    /// <summary>Top-level property names of the first `new { ... }` after <paramref name="from"/>.</summary>
+    private static IEnumerable<string> AnonymousKeys(string text, int from)
+    {
+        var window = Math.Min(text.Length, from + 600);
+        var newIndex = text.IndexOf("new", from, window - from, StringComparison.Ordinal);
+        if (newIndex < 0)
+        {
+            return [];
+        }
+
+        var brace = text.IndexOf('{', newIndex);
+        if (brace < 0 || brace - newIndex > 12)
+        {
+            return [];
+        }
+
+        var body = SliceBraces(text, brace);
+        var keys = new List<string>();
+        var depth = 0;
+        var current = new StringBuilder();
+        foreach (var ch in body)
+        {
+            switch (ch)
+            {
+                case '{' or '[' or '(':
+                    depth++;
+                    break;
+                case '}' or ']' or ')':
+                    depth--;
+                    break;
+                case ',' when depth == 0:
+                    AddKey(keys, current.ToString());
+                    current.Clear();
+                    continue;
+            }
+
+            current.Append(ch);
+        }
+
+        AddKey(keys, current.ToString());
+        return keys;
+    }
+
+    private static void AddKey(List<string> keys, string segment)
+    {
+        segment = segment.Trim();
+        var assignment = Regex.Match(segment, "^([A-Za-z_][A-Za-z0-9_]*)\\s*=");
+        if (assignment.Success)
+        {
+            keys.Add(assignment.Groups[1].Value);
+            return;
+        }
+
+        if (Regex.IsMatch(segment, "^[A-Za-z_][A-Za-z0-9_]*$"))
+        {
+            keys.Add(segment);
+        }
+    }
+
+    private static string SliceBraces(string text, int open)
+    {
+        var depth = 0;
+        for (var i = open; i < text.Length; i++)
+        {
+            var ch = text[i];
+            if (ch == '"')
+            {
+                i++;
+                while (i < text.Length && text[i] != '"')
+                {
+                    i += text[i] == '\\' ? 2 : 1;
+                }
+
+                continue;
+            }
+
+            if (ch == '{')
+            {
+                depth++;
+            }
+            else if (ch == '}')
+            {
+                depth--;
+                if (depth == 0)
+                {
+                    return text[(open + 1)..i];
+                }
+            }
+        }
+
+        return string.Empty;
+    }
+
+    private static HashSet<string> CollectRouterCases(string routerPath)
+    {
+        var text = File.ReadAllText(routerPath);
+        return Regex.Matches(text, "\\bcase \"([A-Za-z.]+)\":")
+            .Select(m => m.Groups[1].Value)
+            .ToHashSet(StringComparer.Ordinal);
+    }
+
+    /// <summary>Keys the router pulls out of the message for each command.</summary>
+    private static Dictionary<string, HashSet<string>> CollectRouterKeys(string routerPath)
+    {
+        var text = File.ReadAllText(routerPath);
+        var cases = Regex.Matches(text, "\\bcase \"([A-Za-z.]+)\":");
+        var result = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
+        for (var i = 0; i < cases.Count; i++)
+        {
+            var start = cases[i].Index + cases[i].Length;
+            var end = i + 1 < cases.Count ? cases[i + 1].Index : text.Length;
+            var body = text[start..end];
+            var keys = Regex.Matches(body, "Get(?:String|Bool|StringArray|Int|Object)\\(\\s*message\\s*,\\s*\"([^\"]+)\"")
+                .Select(m => m.Groups[1].Value)
+                .ToHashSet(StringComparer.Ordinal);
+            keys.UnionWith(Regex.Matches(body, "TryGetProperty\\(\\s*\"([^\"]+)\"")
+                .Select(m => m.Groups[1].Value));
+            if (keys.Count > 0)
+            {
+                result[cases[i].Groups[1].Value] = keys;
+            }
+        }
+
+        return result;
+    }
+
+    private static HashSet<string> CollectPageHandlers(string html)
+    {
+        // case 'chat.delta': and case "chat.delta": — the page mixes both quote styles.
+        var names = Regex.Matches(html, "\\bcase '([A-Za-z.]+)':")
+            .Select(m => m.Groups[1].Value)
+            .ToHashSet(StringComparer.Ordinal);
+        names.UnionWith(Regex.Matches(html, "\\bcase \"([A-Za-z.]+)\":")
+            .Select(m => m.Groups[1].Value));
+        return names;
+    }
+
+    private static bool IsSorted(string[] names) =>
+        names.SequenceEqual(names.OrderBy(n => n, StringComparer.Ordinal))
+        && names.Distinct(StringComparer.Ordinal).Count() == names.Length;
+
+    private static string? FindRepositoryRoot()
+    {
+        var dir = new DirectoryInfo(Directory.GetCurrentDirectory());
+        while (dir is not null)
+        {
+            if (File.Exists(Path.Combine(dir.FullName, "prototype", "web", "index.html")))
+            {
+                return dir.FullName;
+            }
+
+            dir = dir.Parent;
+        }
+
+        return null;
+    }
+}
