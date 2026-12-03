@@ -40,12 +40,12 @@ internal static class Program
 
         var sent = CollectSent(prototype);
         var commands = CollectRouterCases(Path.Combine(prototype, "IpcRouter.cs"));
-        var handled = CollectPageHandlers(html);
+        var handled = CollectPageHandlers(web);
 
         Vocabulary();
         HostToWeb(sent);
         WebToHost(commands);
-        Page(handled, html);
+        Page(handled, html, web);
         Fields(sent, commands, Path.Combine(prototype, "IpcRouter.cs"));
         Generated(web);
 
@@ -125,7 +125,7 @@ internal static class Program
 
     // ---------------------------------------------------------------- page side
 
-    private static void Page(HashSet<string> handled, string html)
+    private static void Page(HashSet<string> handled, string html, string web)
     {
         Console.WriteLine("\n[4] page handlers");
         var missing = IpcContract.ToWebNames
@@ -136,11 +136,22 @@ internal static class Program
 
         // Extra handlers are allowed (legacy names, or one case covering two names), but the
         // reverse direction still has to hold for everything the host posts.
-        Check("generated contract loads before the app script",
-            html.IndexOf("ipc.generated.js", StringComparison.Ordinal) is var i && i >= 0
-            && i < html.IndexOf("const $ = (selector", StringComparison.Ordinal));
-        Check("page uses the contract in its default branch",
-            html.Contains("window.IPC.isEvent(type)", StringComparison.Ordinal));
+        var contractAt = html.IndexOf("ipc.generated.js", StringComparison.Ordinal);
+        var firstAppScript = html.IndexOf("<script src=\"js/", StringComparison.Ordinal);
+        Check("generated contract loads before the app scripts",
+            contractAt >= 0 && firstAppScript >= 0 && contractAt < firstAppScript);
+
+        var jsFiles = Directory.GetFiles(Path.Combine(web, "js"), "*.js", SearchOption.AllDirectories);
+        var usesContract = jsFiles.Any(f =>
+            File.ReadAllText(f).Contains("window.IPC.isEvent(type)", StringComparison.Ordinal));
+        Check("page uses the contract in its default branch", usesContract);
+
+        Check("page has no inline script body",
+            !Regex.IsMatch(html, "<script(?![^>]*\\bsrc=)[^>]*>[\\s\\S]*?</script>"));
+        Check("CSP forbids inline and eval scripts",
+            html.Contains("script-src 'self';", StringComparison.Ordinal)
+            && !html.Contains("script-src 'self' 'unsafe-inline'", StringComparison.Ordinal)
+            && !html.Contains("unsafe-eval", StringComparison.Ordinal));
     }
 
     // ---------------------------------------------------------------- payload keys
@@ -363,14 +374,20 @@ internal static class Program
         return result;
     }
 
-    private static HashSet<string> CollectPageHandlers(string html)
+    private static HashSet<string> CollectPageHandlers(string web)
     {
-        // case 'chat.delta': and case "chat.delta": — the page mixes both quote styles.
-        var names = Regex.Matches(html, "\\bcase '([A-Za-z.]+)':")
-            .Select(m => m.Groups[1].Value)
-            .ToHashSet(StringComparer.Ordinal);
-        names.UnionWith(Regex.Matches(html, "\\bcase \"([A-Za-z.]+)\":")
-            .Select(m => m.Groups[1].Value));
+        // The page is split into classic scripts now; gather case labels from all of them.
+        // Quote styles are mixed across the file, so accept both.
+        var names = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var file in Directory.GetFiles(Path.Combine(web, "js"), "*.js", SearchOption.AllDirectories))
+        {
+            var text = File.ReadAllText(file);
+            names.UnionWith(Regex.Matches(text, "\\bcase '([A-Za-z.]+)':")
+                .Select(m => m.Groups[1].Value));
+            names.UnionWith(Regex.Matches(text, "\\bcase \"([A-Za-z.]+)\":")
+                .Select(m => m.Groups[1].Value));
+        }
+
         return names;
     }
 

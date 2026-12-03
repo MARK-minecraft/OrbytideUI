@@ -1,0 +1,365 @@
+'use strict';
+/* ---------- 会话与消息 ---------- */
+function showChat(animate = false) {
+  if (app.dataset.state === 'chat') return;
+  const hero = $('#hero'), composer = $('#heroComposer');
+  if (!animate || matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    app.dataset.state = 'chat';
+    $('#thread').hidden = state.page === 'trail';
+    $('#dock').hidden = false;
+    $('#dockSlot').append(composer);
+    hero.hidden = true;
+    return;
+  }
+  const from = composer.getBoundingClientRect();
+  app.dataset.state = 'chat';
+  $('#thread').hidden = state.page === 'trail';
+  $('#dock').hidden = false;
+  $('#dockSlot').append(composer);
+  const to = composer.getBoundingClientRect();
+  const scaleX = from.width / Math.max(to.width, 1), scaleY = from.height / Math.max(to.height, 1);
+  composer.classList.add('composer-moving');
+  composer.style.transformOrigin = 'top left';
+  composer.style.transition = 'none';
+  composer.style.transform = `translate(${from.left - to.left}px,${from.top - to.top}px) scale(${scaleX},${scaleY})`;
+  void composer.offsetWidth;
+  hero.classList.add('leaving');
+  let finished = false;
+  let fallbackTimer;
+  const finish = () => {
+    if (finished) return;
+    finished = true;
+    window.clearTimeout(fallbackTimer);
+    composer.removeEventListener('transitionend', onTransitionEnd);
+    if (app.dataset.state === 'chat') hero.hidden = true;
+    hero.classList.remove('leaving');
+    composer.classList.remove('composer-moving');
+    composer.style.removeProperty('transform');
+    composer.style.removeProperty('transform-origin');
+    composer.style.removeProperty('transition');
+    composerTransitionCleanup = null;
+  };
+  const onTransitionEnd = event => { if (event.target === composer && event.propertyName === 'transform') finish(); };
+  composerTransitionCleanup = finish;
+  composer.addEventListener('transitionend', onTransitionEnd);
+  requestAnimationFrame(() => {
+    composer.style.transition = 'transform 680ms cubic-bezier(.2,.78,.2,1)';
+    composer.style.transform = 'none';
+  });
+  fallbackTimer = window.setTimeout(() => { composer.style.transition = 'none'; composer.style.transform = 'none'; finish(); }, 950);
+}
+function showEmpty() {
+  const hero = $('#hero'), composer = $('#heroComposer');
+  composerTransitionCleanup?.();
+  composerTransitionCleanup = null;
+  app.dataset.state = 'empty';
+  hero.hidden = false;
+  hero.classList.remove('leaving');
+  composer.classList.remove('composer-moving');
+  composer.style.removeProperty('transform');
+  composer.style.removeProperty('transform-origin');
+  composer.style.removeProperty('transition');
+  hero.insertBefore(composer, hero.querySelector('.hint'));
+  $('#thread').hidden = true;
+  $('#dock').hidden = true;
+  $('#messages').replaceChildren();
+  $('#summary').hidden = true;
+  $('#title').textContent = '新对话';
+  activeAssistantBody = null;
+  activeAssistantRow = null;
+  activeThink = null;
+  activeSystemPrompt = '';
+  pendingRegenerate = false;
+  setPage('chat');
+  trailReset();
+  totals = { inputTokens: 0, outputTokens: 0, cachedTokens: 0, costUsd: 0, requests: 0 };
+  stopStreamClock();
+  dlHide();
+  $('#speedStatus').textContent = '0.0 tok/s';
+  $('#tokenStatus').textContent = 'Token：未知';
+  renderContextChip();
+}
+function appendMessage(role, text = '', attachments = []) {
+  const row = document.createElement('article');
+  row.className = `message ${role}`;
+  const who = document.createElement('div');
+  who.className = 'who';
+  const badge = document.createElement('i');
+  who.append(badge, document.createTextNode(role === 'user' ? '你' : 'ORBYTIDE'));
+  const body = document.createElement('div');
+  body.className = role === 'user' ? 'body' : 'body md';
+  if (role === 'user') {
+    body.textContent = text;
+    if (attachments.length) {
+      const chips = document.createElement('div');
+      chips.className = 'attchips';
+      attachments.forEach(file => {
+        const chip = document.createElement('span');
+        const thumb = file.kind === 'image' && file.previewUrl
+          ? `<img src="${esc(file.previewUrl)}" alt="">`
+          : `<b style="font:9px var(--mono)">${esc(fileExt(file.name))}</b>`;
+        chip.innerHTML = `${thumb}${esc(file.name)} <small style="color:var(--fg3)">${fmtBytes(file.size)}</small>`;
+        chips.append(chip);
+      });
+      body.append(chips);
+    }
+  }
+  else body.innerHTML = renderMarkdown(text);
+  row.append(who, body);
+  $('#messages').append(row);
+  scrollThread();
+  return body;
+}
+function startAssistantMessage() {
+  const row = document.createElement('article');
+  row.className = 'message assistant';
+  row.dataset.mode = currentMode();
+  row.innerHTML = `<div class="who"><i></i>ORBYTIDE<span style="margin-left:7px;font:9.5px var(--mono);color:var(--fg3)">${MODE_LABELS[currentMode()]}</span></div>
+    <details class="think" hidden><summary><span class="tdot"></span><span class="caret">›</span><span class="ttl">正在思考</span><span class="tmeta"></span></summary><div class="tb"></div></details>
+    <div class="body md"></div>`;
+  $('#messages').append(row);
+  activeAssistantRow = row;
+  activeThink = row.querySelector('.think');
+  activeThinkText = '';
+  scrollThread();
+  return row.querySelector('.body');
+}
+/* 长回答默认可折叠：最后一条展开，历史里的长回答收起，避免整屏被一段输出占满。 */
+const FOLD_CHARS = 900;
+function foldLongBody(row, collapsed) {
+  if (!row) return;
+  const body = row.querySelector('.body');
+  if (!body || body.closest('.msgfold')) return;
+  const text = body.textContent || '';
+  if (text.length < FOLD_CHARS) return;
+  const details = document.createElement('details');
+  details.className = 'msgfold';
+  details.open = !collapsed;
+  details.innerHTML = `<summary><span class="caret">›</span><span>${collapsed ? '已折叠的长回答' : '长回答'}</span><span class="foldmeta">${fmtTok(text.length)}${collapsed ? ' · 点击展开' : ' · 点击折叠'}</span></summary>`;
+  const holder = document.createElement('div');
+  holder.className = 'body md';
+  holder.innerHTML = body.innerHTML;
+  details.append(holder);
+  body.replaceWith(details);
+}
+function appendCompactMessage(summary, meta) {
+  const row = document.createElement('article');
+  row.className = 'message compact';
+  row.innerHTML = `<div class="who"><i></i>上下文摘要</div><div class="body md"></div><div class="compact-meta"></div>`;
+  row.querySelector('.body').innerHTML = renderMarkdown(summary || '');
+  row.querySelector('.compact-meta').textContent = meta || '';
+  $('#messages').append(row);
+  scrollThread();
+  return row;
+}
+function renderTurns(turns) {
+  $('#messages').replaceChildren();
+  for (const turn of turns || []) {
+    if (turn.role === 'system') appendCompactMessage(turn.content || '', '此前的对话已压缩成这份摘要，模型后续只看到它');
+    else {
+      const body = appendMessage(turn.role === 'user' ? 'user' : 'assistant',
+        turn.role === 'user' ? (turn.content || '') : sanitizeModelText(turn.content || ''));
+      if (turn.role !== 'user') foldLongBody(body.parentElement, true);
+    }
+  }
+  showChat();
+}
+function scrollThread() { const thread = $('#thread'); thread.scrollTop = thread.scrollHeight; }
+let assistantRenderTimer = null;
+/* Tool blocks are host-only protocol data; never show them in the rendered answer. */
+function sanitizeModelText(text) {
+  let out = String(text || '');
+  out = out.replace(/```[ \t]*orbytide-tool[ \t]*\r?\n[\s\S]*?```/gi, '');
+  out = out.replace(/<tool_call>[\s\S]*?<\/tool_call>/gi, '');
+  out = out.replace(/<function_call>[\s\S]*?<\/function_call>/gi, '');
+  out = out.replace(/<think\b[^>]*>[\s\S]*?<\/think\s*>/gi, '');
+  out = out.replace(/<\/?(?:think|tool_call|function_call)\b[^>]*>/gi, '');
+  // While streaming, cut anything that is still inside an unclosed protocol tag.
+  const openTag = out.search(/<tool_call|<think\b|```orbytide-tool/i);
+  if (openTag >= 0) out = out.slice(0, openTag);
+  return out;
+}
+function assistantVisibleText() {
+  return sanitizeModelText(activeAssistantText).trimStart();
+}
+function scheduleAssistantRender() {
+  if (!activeAssistantBody) return;
+  // 短回答逐帧渲染，长回答合并到 120ms 一批，避免长文反复重排
+  if (activeAssistantText.length <= 4000) {
+    if (assistantRenderTimer) { window.clearTimeout(assistantRenderTimer); assistantRenderTimer = null; }
+    activeAssistantBody.innerHTML = renderMarkdown(assistantVisibleText());
+    scrollThread();
+    return;
+  }
+  if (assistantRenderTimer) return;
+  assistantRenderTimer = window.setTimeout(() => {
+    assistantRenderTimer = null;
+    if (!activeAssistantBody) return;
+    activeAssistantBody.innerHTML = renderMarkdown(assistantVisibleText());
+    scrollThread();
+  }, 120);
+}
+function flushAssistantRender() {
+  if (assistantRenderTimer) { window.clearTimeout(assistantRenderTimer); assistantRenderTimer = null; }
+  if (!activeAssistantBody) return;
+  activeAssistantBody.innerHTML = renderMarkdown(assistantVisibleText());
+}
+
+/* ---------- 上下文与用量 ---------- */
+// Same wide-character weighting as the host (TokenBudget): one Chinese character is close to
+// one token, one Latin character to a quarter. A flat /2.4 is off by 3x for Chinese.
+const WIDE_RE = /[\u1100-\u115F\u2E80-\u303E\u3041-\u33FF\u3400-\u4DBF\u4E00-\u9FFF\uA000-\uA4CF\uAC00-\uD7A3\uF900-\uFAFF\uFE30-\uFE4F\uFF00-\uFF60\uFFE0-\uFFE6]/;
+function estimateTokenCount(text) {
+  let wide = 0;
+  for (const ch of text) if (WIDE_RE.test(ch)) wide++;
+  return Math.ceil(wide + (text.length - wide) / 4) + (text.length ? 1 : 0);
+}
+function estimateTokens() {
+  let tokens = 0;
+  $$('#messages .message .body').forEach(node => { tokens += estimateTokenCount(node.textContent); });
+  return tokens;
+}
+function updateSummary() {
+  const summary = $('#summary');
+  if (app.dataset.state !== 'chat' || (!totals.inputTokens && !totals.outputTokens)) { summary.hidden = true; return; }
+  const provider = currentProvider();
+  const cachedPct = totals.inputTokens > 0 ? Math.round(totals.cachedTokens / totals.inputTokens * 100) : 0;
+  const costText = provider && provider.isLocal
+    ? '本机推理 · 无费用'
+    : `约 ${fmtCost(totals.costUsd, costPriced)}`;
+  const first = `本段对话 · 输入 ${fmtTok(totals.inputTokens)} · 输出 ${fmtTok(totals.outputTokens)}`
+    + (cachedPct ? ` · 缓存命中 ${cachedPct}%` : '')
+    + ` · ${costText}` + (totals.requests ? ` · ${totals.requests} 轮` : '');
+  const meta = [
+    lastCallMeta.mode
+      ? `模式 ${MODE_LABELS[lastCallMeta.mode] || lastCallMeta.mode} · ${lastCallMeta.injected
+        ? `注入前置词 ${fmtTok(lastCallMeta.injected)} 字符`
+        : '无前置词注入'}`
+      : '',
+    lastCallMeta.model ? `模型 ${lastCallMeta.model}` : '',
+    lastCallMeta.provider ? `接口 ${lastCallMeta.provider}${lastCallMeta.api ? ` / ${lastCallMeta.api}` : ''}` : '',
+    lastCallMeta.host || '',
+    lastCallMeta.durationMs ? `耗时 ${(lastCallMeta.durationMs / 1000).toFixed(1)}s` : '',
+    lastCallMeta.at || ''
+  ].filter(Boolean).join(' · ');
+  summary.textContent = first + (meta ? `\n${meta}` : '');
+  summary.hidden = false;
+}
+function renderContextChip() {
+  const used = estimateTokens();
+  const max = activeMaxInput || 0;
+  const chip = $('#contextChip');
+  if (!max) { chip.textContent = used ? `上下文 ~${fmtTok(used)}` : '上下文'; return; }
+  const pct = Math.min(100, Math.round(used / max * 100));
+  // Without real metadata the window is a documented fallback, not a measurement.
+  chip.textContent = budgetEstimated ? `上下文 ~${pct}%（估算）` : `上下文 ${pct}%`;
+}
+function showUsagePopover() {
+  const pop = $('#usagePop');
+  const used = estimateTokens();
+  const max = activeMaxInput || 0;
+  const model = currentModel();
+  const reserved = model && model.maxOutputTokens ? model.maxOutputTokens : 0;
+  const pct = max ? Math.min(100, Math.round(used / max * 100)) : 0;
+  pop.innerHTML = `<h4>上下文已用 ${max ? pct + '%' : '未知'}</h4>
+    <div class="bar"><i style="width:${pct}%"></i></div>
+    <div class="line"><span class="sw" style="background:var(--g1)"></span>对话消息<span class="v">${fmtTok(used)}</span></div>
+    <div class="line"><span class="sw" style="background:var(--g3)"></span>模型输出预留<span class="v">${reserved ? '~' + fmtTok(reserved) : '—'}</span></div>
+    <div class="line" style="margin-top:10px;border-top:1px solid var(--line);padding-top:8px">上限<span class="v">${max ? fmtTok(max) : '未知'}${budgetEstimated && max ? '（估算）' : ''}</span></div>
+    <div class="line" style="color:var(--fg3);font-size:10.5px">${budgetEstimated
+      ? '该模型没有元数据，按 32K 估算；同步 LiteLLM 后可得到真实值。'
+      : 'token 数为按字符估算，仅供参考。'}</div>`;
+  const rect = $('#contextChip').getBoundingClientRect();
+  pop.hidden = false;
+  const top = Math.max(12, rect.top - pop.offsetHeight - 8);
+  pop.style.top = top + 'px';
+  pop.style.left = Math.min(window.innerWidth - 312, Math.max(12, rect.left)) + 'px';
+}
+$('#contextChip').addEventListener('click', event => { event.stopPropagation(); const pop = $('#usagePop'); if (pop.hidden) showUsagePopover(); else pop.hidden = true; });
+document.addEventListener('click', event => { if (!event.target.closest('#usagePop') && !event.target.closest('#contextChip')) $('#usagePop').hidden = true; });
+
+/* ---------- 流式速率与接收状态 ---------- */
+function startStreamClock() {
+  stream = { startedAt: performance.now(), chars: 0, lastChars: 0, lastAt: performance.now(), rate: 0, timer: null };
+  stopStreamClock();
+  $('#speedStatus').classList.add('live');
+  $('#speedStatus').textContent = '— tok/s';
+  stream.timer = setInterval(() => {
+    const now = performance.now();
+    const elapsed = (now - stream.startedAt) / 1000;
+    if (!stream.chars) return;
+    const window = Math.max(0.001, (now - stream.lastAt) / 1000);
+    const instant = (stream.chars - stream.lastChars) / 2.4 / window;
+    stream.rate = stream.rate ? stream.rate * 0.55 + instant * 0.45 : instant;
+    stream.lastChars = stream.chars;
+    stream.lastAt = now;
+    if (elapsed < 0.2) return;
+    $('#speedStatus').textContent = `${stream.rate.toFixed(1)} tok/s`;
+  }, 500);
+}
+function stopStreamClock() {
+  if (stream.timer) clearInterval(stream.timer);
+  stream.timer = null;
+  $('#speedStatus').classList.remove('live');
+}
+
+let dlTimer = null;
+function dlTick() {
+  if (!stream.startedAt) return;
+  const seconds = Math.max(0.1, (performance.now() - stream.startedAt) / 1000);
+  const chars = activeAssistantText.length + activeThinkText.length;
+  const rate = chars / 2.4 / seconds;
+  $('#dlMeta').textContent = `已接收 ${fmtTok(chars)} 字符 · ${fmtTok(chars / 2.4)} tok · ${rate.toFixed(1)} tok/s · ${seconds.toFixed(1)}s`;
+}
+function dlStart() {
+  const pill = $('#dlPill');
+  pill.className = 'dl running';
+  pill.hidden = false;
+  document.body.classList.add('has-dl');
+  $('#dlIco').textContent = '↓';
+  $('#dlTitle').textContent = '正在接收回答';
+  $('#dlMeta').textContent = '等待模型响应…';
+  $('#dlBar').style.width = '';
+  $('#dlX').hidden = true;
+  $('#dlActions').hidden = false;
+  $('#dlCancel').disabled = false;
+  $('#dlCancel').textContent = '取消';
+  if (dlTimer) clearInterval(dlTimer);
+  dlTimer = window.setInterval(dlTick, 500);
+  dlTick();
+}
+function dlFinish(title, meta, stateName) {
+  if (dlTimer) { clearInterval(dlTimer); dlTimer = null; }
+  const pill = $('#dlPill');
+  if (pill.hidden) return;
+  pill.className = 'dl ' + (stateName || 'done');
+  $('#dlIco').textContent = stateName === 'bad' ? '!' : stateName === 'cancelled' ? '×' : '✓';
+  $('#dlTitle').textContent = title;
+  $('#dlMeta').textContent = meta;
+  $('#dlBar').style.width = '100%';
+  $('#dlActions').hidden = true;
+  $('#dlX').hidden = false;
+}
+function dlHide() {
+  if (dlTimer) { clearInterval(dlTimer); dlTimer = null; }
+  $('#dlPill').hidden = true;
+  document.body.classList.remove('has-dl');
+}
+function startCompactPill() {
+  dlStart();
+  if (dlTimer) { clearInterval(dlTimer); dlTimer = null; }
+  const pill = $('#dlPill');
+  pill.className = 'dl running';
+  $('#dlIco').textContent = '⤓';
+  $('#dlTitle').textContent = '正在压缩上下文';
+  $('#dlMeta').textContent = '等待模型生成摘要…';
+  $('#dlCancel').disabled = false;
+  $('#dlCancel').textContent = '取消';
+}
+$('#dlCancel').addEventListener('click', () => {
+  $('#dlCancel').disabled = true;
+  $('#dlCancel').textContent = '正在取消…';
+  $('#dlTitle').textContent = '正在取消';
+  post('chat.cancel');
+});
+$('#dlX').addEventListener('click', dlHide);

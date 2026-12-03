@@ -5,7 +5,7 @@
 
 ## 0.1 进度（2026-11-22）
 
-M1 六个工单与 M2 的 W2-1～W2-6 代码已落地，构建 0 警告 0 错误；`tools\run-tests.ps1` 一条命令 **213 项全 PASS**（IpcProbe 26 · AgentTools 65 · Session 48 · Web 74，另加 IpcGen 同步检查）。`MainWindow.xaml.cs` 已从 3,419 行降到 628 行。发布包内附 `LICENSE.txt`（AGPL-3.0）与 `licenses\`（13 个文件，覆盖 CLR / WebView2 / Node / sing-box / AnythingLLM / NuGet 依赖）。仓库以 `desktop\` 为根，已推送至 GitHub（见 0.2.8、0.2.9）。
+M1 六个工单与 M2 的 W2-1～W2-7 代码已落地，构建 0 警告 0 错误；`tools\run-tests.ps1` 一条命令 **222 项全 PASS**（IpcProbe 28 · AgentTools 65 · Session 48 · Web 81，另加 IpcGen 同步检查）。`MainWindow.xaml.cs` 已从 3,419 行降到 628 行。发布包内附 `LICENSE.txt`（AGPL-3.0）与 `licenses\`（13 个文件，覆盖 CLR / WebView2 / Node / sing-box / AnythingLLM / NuGet 依赖）。仓库以 `desktop\` 为根，已推送至 GitHub（见 0.2.8、0.2.9）。
 
 | 工单 | 状态 | 落地位置 | 说明 |
 | --- | --- | --- | --- |
@@ -50,7 +50,7 @@ M1 六个工单与 M2 的 W2-1～W2-6 代码已落地，构建 0 警告 0 错误
 - 允许 `data-*`（DOM 赋值，无注入风险，面板事件委托依赖它）；`style` 仅放行无 `url()/expression()` 的值；`img/a` 的 `src/href` 仍走 `safeUrl`。
 - 新增 `desktop/tools/WebProbe/`（jsdom）：**31 项全 PASS**，覆盖 `onerror`、`javascript:`、`<script>`、`url()` 样式、`<iframe>`、`<form><input>`、未知标签降级，以及"自有渲染不被误伤"（标题/表格/代码块/复制按钮/列表/引用）与真实 viewer 路径。
 
-**未做**：CSP（需先完成 W2-7 把内联脚本搬出去，否则 `script-src 'self'` 会直接白屏）。
+**CSP 已落地（W2-7）**：脚本全部外置后 `script-src 'self'` 生效；`style-src` 仍留 `unsafe-inline`，原因见 0.2.10。
 
 ### 0.2.3 W2-2 三段式（✅ 代码完成）
 
@@ -167,12 +167,34 @@ M1 六个工单与 M2 的 W2-1～W2-6 代码已落地，构建 0 警告 0 错误
 | `prototype/web/ipc.generated.js` | 运行时清单，`window.IPC.isEvent/isCommand/fieldsOf` |
 | `prototype/web/ipc.d.ts` | TS 联合类型与载荷 interface |
 | `tools/IpcGen` | 两个生成文件的渲染器，`--check` 检测过期 |
-| `tools/IpcProbe` | 26 项：四个来源交叉核对，含逐字段比对 |
-| `tools/run-tests.ps1` | 五个步骤统一入口，213 项 / 69 秒 |
+| `tools/IpcProbe` | 28 项：四个来源交叉核对，含逐字段比对、拆文件与 CSP 断言 |
+| `tools/run-tests.ps1` | 五个步骤统一入口，222 项 / 20–70 秒 |
 
 **探针当场抓到的事**：手写契约时漏了 14 个字段，包括 `chat.delta.requestId`、`agent.tool.output`、`compact.started.beforeTokens`——这些都是真实载荷。回填后全绿。这正是把字段核对放进探针的理由。
 
 **验收**：乱改事件名、给命令加参数、删掉页面处理分支、改完契约不重新生成 → 测试必红。
+
+### 0.2.10 前端拆文件与 CSP（2026-12-03）
+
+**做法**：按原行序把 `index.html` 里的脚本整段搬进 classic script，不改变执行顺序与全局作用域语义——没有引入打包器、ES module 或依赖注入。这样只需改文件位置，不用碰一百多个事件处理器。
+
+| 路径 | 行数 | 内容 |
+| --- | --- | --- |
+| `web/index.html` | 130 | 骨架、CSP、DOM、按序 `<script src>` |
+| `web/js/core.js` | 134 | 状态、消毒白名单、格式化 |
+| `web/js/models.js` / `status.js` | 150 / 68 | 模型菜单与斜杠命令 / 流量图 |
+| `web/js/panels/settings.js` / `proxy.js` / `history.js` | 376 / 363 / 172 | 三个设置页 |
+| `web/js/md.js` | 249 | 离线 Markdown 与代码高亮 |
+| `web/js/chat.js` / `chat-messages.js` | 174 / 365 | 模式与轨迹 / 消息、流式与上下文 |
+| `web/js/panels/messages.js` + `bridge-work.js` + `bridge.js` | 253 / 209 / 286 | 桥消息按职责拆成三个 switch，主入口按事件集合转发 |
+| `web/js/workspace.js` / `knowledge.js` / `input.js` | 99 / 82 / 182 | 附件与 IDE / 知识库 / 输入与快捷键 |
+| `web/styles/{base,markdown,status,panels}.css` | 37 / 25 / 56 / 180 | 四段样式 |
+
+**CSP**：`default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https: http:; connect-src 'self'; object-src 'none'; frame-src 'none'; worker-src 'none'; base-uri 'none'; form-action 'none'`。
+
+**偏差**：`style-src` 还是留了 `unsafe-inline`。动态模板里有约 90 处行内 `style`，要彻底去掉得把模板改成 `class` + CSS 变量；那会同时改动消毒白名单与大批模板，风险高于本次拆文件的收益。脚本侧已经完全没有 inline / eval。
+
+**探针配套**：`WebProbe` 现在按 `<script src>` 顺序把外部脚本内联进 jsdom（jsdom 不抓外部资源），并新增 7 项布局/CSP 断言；`IpcProbe` 改为扫描 `web/js/**/*.js` 找 `case`，新增「页面无内联脚本」「CSP 禁止 inline/eval」两项。总计 222 项全 PASS。
 
 ## 0.3 先对齐三个事实（评审里过时的假设）
 
@@ -333,7 +355,7 @@ M1 六个工单与 M2 的 W2-1～W2-6 代码已落地，构建 0 警告 0 错误
    - 允许属性：`href`（仅 http/https/mailto）、`src`（仅 http/https/`data:image/`）、`class`、`title`、`colspan/rowspan`；
    - 丢弃：`script style iframe object embed form input link meta svg math`、所有 `on*`、`javascript:`。
 2. `renderMarkdown` 出口统一 `sanitize(html)`；所有 `innerHTML =` 收敛到 `mount(el, html)` 一个函数。
-3. 第二阶段（W2-7 之后）：给 `index.html` 加 CSP（`script-src 'self'`），把内联脚本搬出去才能生效。
+3. 第二阶段（W2-7）：✅ 已给 `index.html` 加 CSP（`script-src 'self'`），内联脚本全部搬出；`style-src` 的 `unsafe-inline` 暂留（见 0.2.10）。
 4. 回归用例：`<img src=x onerror=alert(1)>`、`<a href="javascript:...">`、`<svg onload>`、`<scr<script>ipt>` 嵌套。
 
 **验收**：四个用例都不执行、不渲染；正常 Markdown（表格/代码/嵌套列表）与改造前**逐像素无差**。
@@ -435,19 +457,19 @@ M1 六个工单与 M2 的 W2-1～W2-6 代码已落地，构建 0 警告 0 错误
 3. 前端开发期：`handleMessage` 的 `default` 用生成的清单区分"宿主发了未声明的名字"与"页面没接住已声明的名字"，仅 `?debug=1` 告警；`ipc.error` 一律 `console.warn` 并带命令名。
 4. 后端未知 `type` → `Send("ipc.error", new { type, message })` 并写日志，不再是笼统的 `error`。
 
-**验收**：改字段 / 加参数 / 打错事件名 → `IpcProbe` 失败；未知事件有回执。`run-tests.ps1` 213 项全 PASS。
+**验收**：改字段 / 加参数 / 打错事件名 → `IpcProbe` 失败；未知事件有回执。`run-tests.ps1` 222 项全 PASS。
 
-### W2-7 前端拆文件（1.5 人日）
+### W2-7 前端拆文件（✅ 代码完成，落地见 0.2.10）
 
-`web/index.html` 2,899 行 → `index.html`(骨架) + `app.js`(路由/状态) + `chat.js` + `md.js` + `panels/{settings,workspace,knowledge,ide,models}.js` + `styles/*.css`；同时落 CSP。
+`web/index.html` 3,491 行 → 130 行骨架 + 14 个 classic script + 4 个样式表；同时落 CSP。
 
-**验收**：每个文件 < 500 行；CSP 生效（`unsafe-inline` 消失）；F5 无报错。
+**验收**：每个 JS/CSS 文件 < 500 行（最大 `panels/settings.js` 376 行）；`script-src 'self'` 无 `unsafe-inline`/`unsafe-eval`；`WebProbe` 按同序在 jsdom 里跑真实脚本，222 项全 PASS。
 
 ## 4. M3 · 能长（4 个工单，约 9 人日）
 
 | 工单 | 步骤要点 | 验收 |
 | --- | --- | --- |
-| W3-1 测试矩阵（2d，部分完成） | ✅ `desktop/tools/run-tests.ps1` 已统一 5 个步骤 / 213 项；已含 `IpcProbe`、`AgentToolsProbe`、`SessionProbe`、`WebProbe`。剩余：接 `.vscode/tasks.json`、日志轮转专项断言 | 一条命令全绿，失败输出差异 |
+| W3-1 测试矩阵（2d，部分完成） | ✅ `desktop/tools/run-tests.ps1` 已统一 5 个步骤 / 222 项；已含 `IpcProbe`、`AgentToolsProbe`、`SessionProbe`、`WebProbe`。剩余：接 `.vscode/tasks.json`、日志轮转专项断言 | 一条命令全绿，失败输出差异 |
 | W3-2 日志中心（1d） | 日志统一到 `<dataRoot>/logs/app-yyyyMMdd.log`，7 天轮转；崩溃日志同目录；设置页「打开日志目录」 | 用户只需发一个文件夹 |
 | W3-3 安装器（3d） | Inno Setup；**检测 WebView2 递增版**（注册表 `EdgeUpdate\Clients\{F3017226-…}`），缺失则内置 Evergreen 引导安装；安装到固定路径；升级前关进程（互斥量探测）；卸载清 `webview2-profile` | 干净 Win10 虚拟机装完即用 |
 | W3-4 代理栈剥离（3d） | `SingBoxManager/ProxyModels/ProxyStore/SystemProxy` → `desktop/extensions/proxy`，宿主按目录存在与否加载；设置页无组件时隐藏入口 | 主包体积下降 ≥ 15%，未装组件零报错 |

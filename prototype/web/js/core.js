@@ -1,0 +1,134 @@
+'use strict';
+const $ = (selector, root = document) => root.querySelector(selector);
+const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
+const app = $('#app');
+const bridge = window.chrome && window.chrome.webview;
+
+const state = { providers: [], selectedConnectionId: '', selectedModelId: '', local: {}, catalog: {}, proxy: null, delays: {}, proxyLog: '', workspace: { root: '', files: [] }, ide: null, mode: 'chat', page: 'chat', vault: 'setup', dataRoot: '', permissionConfirm: true, approvedTools: [] };
+let activeMaxInput = 0;
+let budgetEstimated = false;
+let costPriced = true;
+let diagnostics = { at: '', items: [], ok: true };
+let crashLog = '';
+let retriedRequests = new Set();
+let pendingAttachments = [];
+let totals = { inputTokens: 0, outputTokens: 0, cachedTokens: 0, costUsd: 0, requests: 0 };
+let lastCallMeta = { model: '', provider: '', api: '', host: '', durationMs: 0, at: '', mode: 'chat', injected: 0 };
+let requestId = '';
+let activeAssistantBody = null;
+let activeAssistantText = '';
+let activeAssistantRow = null;
+let activeSystemPrompt = '';
+let pendingAnythingUpload = null;
+let pendingRegenerate = false;
+let queuedRegenerate = null;
+const trail = [];
+let trailSeq = 0;
+let activeThink = null;
+let activeThinkText = '';
+let toastTimer;
+let composerTransitionCleanup = null;
+let editingId = null;
+let draft = null;
+let stream = { startedAt: 0, chars: 0, timer: null };
+let compactRequestId = '';
+
+function post(type, data = {}) { if (!bridge) { showToast('WebView2 消息桥尚未连接'); return; } bridge.postMessage({ type, ...data }); }
+window.addEventListener('error', event => post('client.error', { message: `${event.message} @${event.lineno}:${event.colno}` }));
+window.addEventListener('unhandledrejection', event => post('client.error', { message: String(event.reason && event.reason.stack || event.reason) }));
+function showToast(message) { const toast = $('#toast'); toast.textContent = message; toast.classList.add('show'); clearTimeout(toastTimer); toastTimer = setTimeout(() => toast.classList.remove('show'), 2800); }
+function esc(value) { return String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
+
+/* ---------- 出口白名单 ----------
+   Model text is escaped before it ever becomes markup, so the tags below are exactly the ones
+   this renderer can legitimately produce. Anything else is either a renderer bug or an injected
+   payload, and is downgraded to plain text instead of being trusted: one stray onerror= is
+   enough to run script in a shell that also has file access.
+   Attributes are listed per tag because a single unknown attribute is already a hole. */
+const SAFE_TAGS = new Set(['A','ARTICLE','B','BLOCKQUOTE','BR','BUTTON','CODE','DD','DEL','DETAILS','DIV','DL','DT','EM','H1','H2','H3','H4','H5','H6','HR','I','IMG','KBD','LI','MARK','OL','P','PRE','S','SECTION','SMALL','SPAN','STRONG','SUB','SUP','SUMMARY','TABLE','TBODY','TD','TH','THEAD','TR','U','UL']);
+const SAFE_ATTR = {
+  A: ['href','target','rel','title'],
+  IMG: ['src','alt','loading','title'],
+  TD: ['style','colspan','rowspan'],
+  TH: ['style','colspan','rowspan'],
+  DETAILS: ['open'],
+  DIV: ['class','style'],
+  SPAN: ['class','style'],
+  P: ['class'],
+  ARTICLE: ['class'],
+  SECTION: ['class'],
+  PRE: ['class'],
+  CODE: ['class'],
+  TABLE: ['class'],
+  LI: ['class'],
+  BUTTON: ['class','type','title','data-copy','data-ws','data-kb','data-action','data-nav','data-page','data-att-del','data-preset','data-id','data-index','data-theme','data-mode','data-tool']
+};
+// Tags whose content is never worth showing: either code that would run or a form control that
+// could siphon input. Removed with their subtree.
+const DROP_TAGS = new Set(['SCRIPT','STYLE','IFRAME','OBJECT','EMBED','LINK','META','BASE','FORM','INPUT','TEXTAREA','SELECT','SVG','MATH','TEMPLATE','NOSCRIPT']);
+// Classic payload shapes. Used only as a cheap pre-filter on the escaped source.
+const RISKY_MARKUP = /<\s*\/?\s*(?:script|iframe|object|embed|svg|math|form|input|link|meta|style|base|textarea)\b|javascript\s*:|vbscript\s*:|on[a-z]{3,}\s*=/i;
+
+function safeStyle(value) {
+  const text = String(value || '');
+  // Quotes or angle brackets here would break out of the attribute; expression()/url() would
+  // pull remote content or run legacy script.
+  if (/[<>"'\\]/.test(text)) return false;
+  return !/expression|javascript|url\s*\(|@import|behaviou?r/i.test(text);
+}
+function safeAttr(tag, name, value) {
+  const attr = name.toLowerCase();
+  if (attr.startsWith('on')) return false;
+  // data-* carries no executable behaviour and the panels rely on it for delegation. Values are
+  // set through the DOM, so a quote in them cannot break out of an attribute.
+  if (attr.startsWith('data-')) return true;
+  if (attr === 'style') return safeStyle(value);
+  if (attr === 'href' || attr === 'src') return !!safeUrl(value);
+  const allowed = SAFE_ATTR[tag];
+  return !!allowed && allowed.includes(attr);
+}
+function scrubNode(root) {
+  for (const child of Array.from(root.childNodes)) {
+    if (child.nodeType === Node.TEXT_NODE) continue;
+    if (child.nodeType !== Node.ELEMENT_NODE) { child.remove(); continue; }
+    const tag = child.tagName;
+    if (DROP_TAGS.has(tag)) { child.remove(); continue; }
+    if (!SAFE_TAGS.has(tag)) {
+      // Keep what the user was meant to read, drop the element itself.
+      child.replaceWith(document.createTextNode(child.textContent || ''));
+      continue;
+    }
+    for (const attr of Array.from(child.attributes)) {
+      if (!safeAttr(tag, attr.name, attr.value)) child.removeAttribute(attr.name);
+    }
+    scrubNode(child);
+  }
+}
+function sanitizeHtml(html) {
+  const source = String(html ?? '');
+  if (!source.includes('<')) return source;
+  // A template's content is inert: scripts do not run and images are not fetched while it is
+  // detached, which is what makes parsing untrusted markup here safe.
+  const template = document.createElement('template');
+  template.innerHTML = source;
+  scrubNode(template.content);
+  return template.innerHTML;
+}
+function mount(element, html) {
+  if (!element) return false;
+  element.innerHTML = sanitizeHtml(html);
+  return true;
+}
+function fmtTok(n) { n = Number(n) || 0; if (n >= 1e6) return (n / 1e6).toFixed(n % 1e6 >= 1e5 ? 1 : 0).replace(/\.0$/, '') + 'M'; if (n >= 1e4) return Math.round(n / 1e3) + 'K'; if (n >= 1e3) return (n / 1e3).toFixed(1) + 'K'; return String(Math.round(n)); }
+function fmtCtx(n) { return n > 0 ? fmtTok(n) : '—'; }
+function fmtPrice(v) { v = Number(v) || 0; if (v <= 0) return '—'; return '$' + (v < 1 ? v.toFixed(3).replace(/0$/, '') : v.toFixed(2)); }
+function fmtCost(v, priced = true, isLocal = false) {
+  if (isLocal) return '本机';
+  // An unknown price is not the same as a free one; printing $0 hides the fact that the
+  // model was never priced at all.
+  if (!priced) return '未定价';
+  v = Number(v) || 0;
+  if (v <= 0) return '$0';
+  if (v < 0.0001) return '< $0.0001';
+  return '$' + v.toFixed(4);
+}

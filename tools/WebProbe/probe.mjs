@@ -14,11 +14,22 @@ import { JSDOM } from 'jsdom';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const target = path.resolve(here, process.argv[2] || '../../prototype/web/index.html');
 
-// jsdom does not fetch <script src>, so the generated contract is inlined the same way the
-// WebView2 host would have served it. That way the page really runs against the real table.
-const contract = fs.readFileSync(path.join(path.dirname(target), 'ipc.generated.js'), 'utf8');
-const html = fs.readFileSync(target, 'utf8')
-  .replace('<script src="ipc.generated.js"></script>', `<script>\n${contract}\n</script>`);
+// jsdom does not fetch external resources. Inline every <script src> in document order so the
+// probe runs the same code, in the same order, as WebView2 does — including the split JS files
+// and the generated IPC contract.
+const webDir = path.dirname(target);
+const externalScripts = [];
+const rawHtml = fs.readFileSync(target, 'utf8');
+let html = rawHtml;
+html = html.replace(/<script src="([^"]+)"><\/script>/g, (tag, src) => {
+  const full = path.join(webDir, src);
+  externalScripts.push(src);
+  if (!fs.existsSync(full)) {
+    throw new Error(`missing script: ${src}`);
+  }
+
+  return `<script>\n${fs.readFileSync(full, 'utf8')}\n</script>`;
+});
 
 let failures = 0;
 const check = (name, condition, detail = '') => {
@@ -50,6 +61,16 @@ await new Promise(resolve => {
 await wait(120);
 
 console.log(`probe: ${target}`);
+console.log('\n[0] split layout and CSP');
+check('all external scripts loaded', externalScripts.length >= 14, externalScripts.join(', '));
+check('ipc contract loads first', externalScripts[0] === 'ipc.generated.js', externalScripts[0]);
+check('no inline script body remains', !/<script(?![^>]*\bsrc=)[^>]*>[\s\S]*?<\/script>/.test(rawHtml));
+const csp = (html.match(/http-equiv="Content-Security-Policy" content="([^"]+)"/) || [])[1] || '';
+check('CSP present', !!csp);
+check('script-src has no unsafe-inline', /script-src\s+'self'/.test(csp) && !/script-src[^;]*unsafe-inline/.test(csp), csp);
+check('script-src has no unsafe-eval', !/unsafe-eval/.test(csp), csp);
+check('object and frame plugins denied', /object-src\s+'none'/.test(csp) && /frame-src\s+'none'/.test(csp));
+
 console.log('\n[1] exports');
 check('sanitizeHtml exists', typeof window.sanitizeHtml === 'function');
 check('mount exists', typeof window.mount === 'function');

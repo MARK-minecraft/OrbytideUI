@@ -62,7 +62,9 @@ dotnet run   --project .\prototype\NativeAssistantPrototype.csproj
 | `ProxyBridge.cs` / `SingBoxManager.cs` | 代理配置、订阅、sing-box 进程 |
 | `IdeBridge.cs` / `IdeServer.cs` | 内置代码工作区 |
 | `WorkspaceBridge.cs` / `WorkspaceFileService.cs` | 会话工作区、附件、工具执行 |
-| `web\index.html` | 前端单文件（骨架 + 样式 + 逻辑），下一步拆成多文件 |
+| `web\index.html` | 前端骨架（130 行）：CSP、DOM、按序加载脚本；样式与逻辑都在外部文件 |
+| `web\js\` / `web\js\panels\` | 14 个 classic script，按原执行顺序加载，最大 376 行 |
+| `web\styles\` | 4 个样式表 |
 
 数据都在 `%LocalAppData%\OrbytideUI`（不可写时退回程序目录下的 `app-data`），迁移整个目录即可；源码目录里不落任何用户数据。
 
@@ -75,10 +77,16 @@ dotnet run   --project .\prototype\NativeAssistantPrototype.csproj
 
 改契约的顺序是：先改 `Contracts.cs`，再 `dotnet run --project .\tools\IpcGen`，然后写代码。`tools\IpcProbe` 会核对四个来源——源码里的 `Send`/`Post`、`IpcRouter` 的 `case`、页面的 `case`、生成文件——任何一边对不上就失败，所以漏改会被测出来而不是上线上才发现。
 
+## 前端与 CSP
+
+`web\index.html` 只剩骨架。逻辑按原执行顺序拆进 `web\js\`：`core`（状态、消毒）、`models`、`status`、`md`、`chat`、`bridge`（消息分发按职责再拆到 `bridge-work.js` 与 `panels/messages.js`），以及 `panels\` 下的设置、代理、历史；样式在 `web\styles\`。
+
+全部是 classic script（不是 ES module），沿用原来的全局作用域语义，所以拆分只改文件位置，不改代码行为。页面带 `Content-Security-Policy`：`script-src 'self'`，没有 `unsafe-inline` / `unsafe-eval`，`object-src` / `frame-src` 为 `none`。`style-src` 仍保留 `unsafe-inline`——动态生成的 Markdown 与列表模板里有约 90 处行内 `style`，要彻底去掉得把模板改成 `class` + CSS 变量，属于后续工作。
+
 ## 测试
 
 ```powershell
-.\tools\run-tests.ps1            # 全部，约 70 秒，213 项
+.\tools\run-tests.ps1            # 全部，约 20–70 秒，222 项
 .\tools\run-tests.ps1 -Quiet     # 只看汇总表
 .\tools\run-tests.ps1 -Only IpcProbe,WebProbe
 ```
@@ -88,10 +96,10 @@ dotnet run   --project .\prototype\NativeAssistantPrototype.csproj
 | 步骤 | 内容 |
 | --- | --- |
 | `IpcGen --check` | 生成文件是否与契约表同步 |
-| `IpcProbe`（26 项） | 名称与字段在四个来源之间是否一致 |
+| `IpcProbe`（28 项） | 名称与字段在四个来源之间是否一致；拆文件与 CSP 断言 |
 | `AgentToolsProbe`（65 项） | 工具解析、权限闸门、上下文压缩、token 预算、请求台账、成本 |
 | `SessionProbe`（48 项） | 会话索引、旧索引迁移、回收站、重名、搜索性能 |
-| `WebProbe`（74 项） | jsdom 里跑真实页面：消毒、渲染、确认卡、会话列表、IPC 契约 |
+| `WebProbe`（81 项） | jsdom 里按序跑真实脚本：消毒、渲染、确认卡、会话列表、IPC 契约、CSP |
 
 `InstanceProbe` 需要真实互斥量，单独跑：`dotnet run --project .\tools\InstanceProbe -- hold|signal|steal`。
 

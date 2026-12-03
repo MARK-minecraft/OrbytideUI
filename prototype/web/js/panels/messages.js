@@ -1,0 +1,253 @@
+'use strict';
+
+const PANEL_EVENTS = new Set([
+  'settings.state',
+  'settings.saved',
+  'settings.error',
+  'catalog.syncing',
+  'catalog.progress',
+  'catalog.synced',
+  'catalog.error',
+  'models.discovering',
+  'models.discovered',
+  'model.selected',
+  'diagnostics.state',
+  'app.error',
+  'vault.initialized',
+  'vault.unlocked',
+  'vault.error',
+  'vault.required',
+  'history.disabled',
+  'history.warning',
+  'history',
+  'history.search',
+  'conversation.renamed',
+  'conversation.new',
+  'conversation.opened',
+  'tool.confirm',
+  'tool.confirm.closed',
+  'conversation.exported',
+  'anything.state',
+  'anything.notice',
+  'anything.workspaces',
+  'anything.search',
+  'anything.uploaded',
+]);
+
+function isPanelEvent(type) { return PANEL_EVENTS.has(type); }
+
+function handlePanelEvent(type, payload) {
+  switch (type) {
+    case 'settings.state':
+      state.providers = payload.providers || [];
+      state.selectedConnectionId = payload.selectedConnectionId || '';
+      state.selectedModelId = payload.selectedModelId || '';
+      state.local = payload.local || {};
+      state.catalog = payload.catalog || {};
+      if (payload.permissionConfirm !== undefined) state.permissionConfirm = !!payload.permissionConfirm;
+      state.approvedTools = payload.approvedTools || [];
+      // A provider can carry hundreds of models. Rebuilding every settings row takes long
+      // enough to freeze an answer that is still streaming, so only pay that cost when the
+      // settings scrim is actually open; the top bar is cheap and always follows.
+      renderTopModel();
+      renderContextChip();
+      if (!$('#settingsScrim').hidden) renderSettings();
+      if (!$('#modelMenu').hidden) renderModelMenu();
+      break;
+    case 'settings.saved':
+      showToast(payload.message || '已保存');
+      if (payload.editId) { editingId = payload.editId; draft = null; }
+      else if (!payload.editId && editingId) { editingId = null; draft = null; }
+      break;
+    case 'settings.error': showToast(payload.message || '保存失败'); break;
+    case 'catalog.syncing':
+      showToast('正在获取 LiteLLM 元数据…');
+      if ($('#catalogFoot')) $('#catalogFoot').textContent = '元数据：正在从 LiteLLM 下载…';
+      break;
+    case 'catalog.progress':
+      if (payload.message) {
+        if ($('#catalogFoot')) $('#catalogFoot').textContent = `元数据：${payload.message}`;
+        showToast(payload.message);
+      }
+      break;
+    case 'catalog.synced':
+      showToast(`元数据已更新：${payload.count} 个模型，匹配 ${payload.updated} 个${payload.warning ? '（保存失败）' : ''}`);
+      break;
+    case 'catalog.error': showToast(payload.message || '同步失败'); break;
+    case 'models.discovering':
+      $('#connectionStatus').textContent = '正在获取模型列表…';
+      break;
+    case 'models.discovered': {
+      const providers = payload.providers || [];
+      const failed = providers.filter(item => item.error);
+      const fetched = providers.reduce((sum, item) => sum + (item.error ? 0 : item.count || 0), 0);
+      const local = payload.local || {};
+      const parts = [];
+      parts.push(fetched || local.count
+        ? `已获取 ${fetched} 个云端模型${local.count ? ` · 本机 ${local.count} 个` : ''}`
+        : '没有获取到新模型');
+      if (payload.added) parts.push(`新增 ${payload.added} 个`);
+      if (failed.length) parts.push(`${failed.map(item => item.name).join('、')} 失败：${failed[0].error.slice(0, 60)}`);
+      showToast(parts.join(' · ').slice(0, 220));
+      $('#connectionStatus').textContent = payload.added
+        ? `模型列表已更新 · 新增 ${payload.added} 个`
+        : `模型列表已更新 · 共 ${providers.reduce((sum, item) => sum + (item.count || 0), 0) + (local.count || 0)} 个`;
+      renderModelMenu();
+      $('#modelMenu').hidden = false;
+      break;
+    }
+    case 'model.selected': {
+      state.selectedConnectionId = payload.connectionId || state.selectedConnectionId;
+      state.selectedModelId = payload.model || state.selectedModelId;
+      // renderTopModel() reads the window from the provider snapshot; the host may have a
+      // better estimate, so apply its value afterwards.
+      renderTopModel();
+      if (payload.maxInputTokens !== undefined) activeMaxInput = payload.maxInputTokens || 0;
+      budgetEstimated = payload.budgetEstimated !== undefined
+        ? !!payload.budgetEstimated
+        : !(activeMaxInput > 0);
+      renderContextChip();
+      if (!$('#modelMenu').hidden) renderModelMenu();
+      if (!$('#settingsScrim').hidden) renderSettings();
+      // Switching mid-answer must not touch the running request; say when it applies.
+      if (requestId) {
+        showToast(`已切换到 ${payload.modelName || payload.model || '新模型'} · 本轮回答结束后生效`);
+      }
+      break;
+    }
+    case 'diagnostics.state':
+      diagnostics = payload;
+      renderDiagnostics();
+      if (payload.items && !payload.ok) renderProbeBanner();
+      else dismissProbeBanner();
+      showToast(payload.ok ? '诊断：四项均可用' : '诊断：有目录不可写，见设置页');
+      break;
+    case 'app.error':
+      showToast(payload.message || '出现内部错误');
+      break;
+    case 'vault.initialized':
+      $('#vaultForms').classList.add('hidden');
+      $('#recoveryPanel').classList.remove('hidden');
+      $('#recoveryKey').textContent = payload.recoveryKey || '';
+      break;
+    case 'vault.unlocked':
+      $('#vaultScrim').hidden = true;
+      $('#saveStatus').textContent = '加密历史已解锁';
+      renderVaultHint('unlocked');
+      showToast('加密历史已解锁');
+      break;
+    case 'vault.error': $('#vaultError').textContent = payload.message || '操作失败'; break;
+    case 'vault.required':
+      renderVaultHint(payload.vaultState || 'unlock');
+      showToast('点左侧“最近对话”旁的按钮处理历史库；不处理也能正常对话');
+      break;
+    case 'history.disabled':
+      renderVaultHint(payload.vaultState);
+      if (payload.message) showToast(payload.message);
+      break;
+    case 'history.warning': if (payload.message) showToast(payload.message); break;
+    case 'history': {
+      renderHistory(payload.items || [], payload.activeId);
+      // A rename/archive lands as a full 'history' push; if a search is open, re-run it so the
+      // visible list keeps honouring the query instead of flickering back to everything.
+      if (state.sessionQuery) requestSessionSearch();
+      break;
+    }
+    case 'history.search': {
+      // A reply for an older query must not overwrite the list for the current one.
+      if (payload.requestId && payload.requestId !== `s${searchSeq}`) break;
+      if (payload.error) { showToast(payload.error); break; }
+      renderHistory(payload.items || [], state.activeId);
+      break;
+    }
+    case 'conversation.renamed':
+      if (payload.id === state.activeId) $('#title').textContent = payload.title || '对话';
+      break;
+    case 'conversation.new':
+      state.activeId = null;
+      showEmpty();
+      if (payload.connectionId) state.selectedConnectionId = payload.connectionId;
+      if (payload.model) state.selectedModelId = payload.model;
+      if (payload.maxInputTokens !== undefined) {
+        activeMaxInput = payload.maxInputTokens;
+        budgetEstimated = !!payload.budgetEstimated;
+      }
+      if (payload.connectionName) $('#subtitle').textContent = payload.connectionName;
+      renderTopModel();
+      break;
+    case 'conversation.opened': {
+      trailReset();
+      setPage('chat');
+      state.activeId = payload.id;
+      renderTurns(payload.turns);
+      $('#title').textContent = payload.title || '对话';
+      $('#subtitle').textContent = payload.connectionName || 'Ollama';
+      if (payload.connectionId) state.selectedConnectionId = payload.connectionId;
+      if (payload.model) state.selectedModelId = payload.model;
+      activeMaxInput = payload.maxInputTokens || 0;
+      budgetEstimated = !(activeMaxInput > 0);
+      totals = payload.totals || totals;
+      updateSummary();
+      renderTopModel();
+      break;
+    }
+    case 'tool.confirm': {
+      // Inline, not a modal: a modal would hide the answer that is still streaming in.
+      const card = document.createElement('article');
+      card.className = 'message tool confirm';
+      card.dataset.confirmId = payload.id;
+      mount(card, `<div class="who"><i></i>需要确认 · ${esc(payload.title || payload.name)}</div>
+        <div class="toolcard warn">
+          <div class="toolhead"><b>${esc(payload.title || payload.name)}</b><span class="tstat">等待确认</span></div>
+          ${payload.detail ? `<div class="targsline">${esc(payload.detail)}</div>` : ''}
+          <details class="tbody"><summary>查看完整参数</summary><pre>${esc(payload.args || '')}</pre></details>
+          <div class="confirm-actions">
+            <button class="btn tiny solid" data-confirm="once" data-id="${esc(payload.id)}">允许一次</button>
+            <button class="btn tiny" data-confirm="session" data-id="${esc(payload.id)}">本会话允许</button>
+            <button class="btn tiny" data-confirm="always" data-id="${esc(payload.id)}">总是允许</button>
+            <button class="btn tiny danger" data-confirm="deny" data-id="${esc(payload.id)}">拒绝</button>
+          </div>
+        </div>`);
+      $('#messages').append(card);
+      scrollThread();
+      showToast(`等待确认：${payload.title || payload.name}`);
+      break;
+    }
+    case 'tool.confirm.closed': {
+      const card = $(`[data-confirm-id="${payload.id}"]`);
+      if (!card) break;
+      const decision = String(payload.decision || '').toLowerCase();
+      card.classList.add('resolved');
+      const actions = card.querySelector('.confirm-actions');
+      if (actions) {
+        const label = { allowonce: '已允许（一次）', allowsession: '本会话已允许', allowalways: '总是允许', deny: '已拒绝' }[decision] || '已处理';
+        actions.innerHTML = `<span class="hintline">${esc(label)}</span>`;
+      }
+      const stat = card.querySelector('.tstat');
+      if (stat) stat.textContent = decision === 'deny' ? '已拒绝' : '已允许';
+      break;
+    }
+
+    case 'conversation.exported':
+      showToast(payload.path ? `${payload.message || '已导出'}：${payload.path}` : (payload.message || '对话已导出'));
+      break;
+    case 'anything.state':
+      state.anything = { ...(state.anything || {}), ...payload };
+      if (!$('#paneAnything').classList.contains('hidden')) renderAnything();
+      break;
+    case 'anything.notice': showToast(payload.message || '知识库服务通知'); break;
+    case 'anything.workspaces':
+      if (payload.ok) kbOutput(payload.json); else showToast(payload.message || '读取工作区失败');
+      break;
+    case 'anything.search':
+      if (payload.ok) kbOutput(payload.json); else showToast(payload.message || '检索失败');
+      break;
+    case 'anything.uploaded':
+      showToast(payload.message || '上传完成');
+      if (payload.json) kbOutput(payload.json);
+      break;
+    default:
+return false;
+  }
+  return true;
+}
