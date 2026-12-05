@@ -327,3 +327,76 @@ tools/run-tests.ps1
 1. 用 `AnythingClient` 的 `CreateWorkspaceAsync`/`GetWorkspaceAsync` 实现原生知识空间 CRUD，不再新增裸 HTTP。
 2. `DocumentItem`/`UploadResult` 的 `success=false` 语义在 06 文档库阶段与 `update-embeddings` 联动。
 3. `AnythingClient` 目前只覆盖 workspace/search/upload/health，05-08 按需扩展（documents、folders、update-embeddings、threads）。
+
+---
+
+## 05 原生知识空间管理与设置界面
+
+日期：2026-12-05
+基线提交：`848da26`（04 类型化客户端与 IPC 契约）
+
+### 改动
+
+| 文件 | 类型 | 内容 |
+|---|---|---|
+| `prototype/AnythingClient.cs` | 修改 | `Workspace` DTO 增 `chatMode`/`queryRefusalResponse`/`vectorSearchMode`；新增 `WorkspaceSettings` DTO；新增 `CreateWorkspaceAsync`/`UpdateWorkspaceAsync`/`DeleteWorkspaceAsync`；`CreateWorkspaceAsync` 改读上游 `message` 字段 |
+| `prototype/AnythingBridge.cs` | 新增 | `CreateAnythingWorkspaceAsync`/`OpenAnythingWorkspaceAsync`/`UpdateAnythingWorkspaceAsync`/`DeleteAnythingWorkspaceAsync`；`ReadWorkspaceSettings` 严格按字段类型解析；`WorkspacePayload` 投影 |
+| `prototype/Ipc/Contracts.cs` | 修改 | ToWeb 增 `anything.workspace`/`anything.workspace.deleted`；ToHost 增 `anything.workspace.create/delete/open/update`，每条带 `requestId` |
+| `prototype/IpcRouter.cs` | 修改 | 4 条 workspace CRUD 命令路由到桥接 handler |
+| `prototype/web/js/knowledge.js` | 重写 | 从诊断文本框改为完整工作区管理器：列表/搜索/新建/选择/设置草稿/dirty/保存/重置/两段删除/检索测试 |
+| `prototype/web/js/panels/messages.js` | 修改 | 新增 `anything.workspace` 合并刷新与 `anything.workspace.deleted` 移除处理；`PANEL_EVENTS` 补齐两个新事件 |
+| `tools/AnythingClientProbe/Program.cs` | 修改 | 新增 6 组 CRUD 契约测试（创建成功/创建失败/部分字段更新/更新 404/删除成功/删除 404） |
+| `tools/WebProbe/probe.mjs` | 修改 | 新增 `[10] knowledge workspace manager` 31 项断言 |
+
+### 真实命令与结果
+
+```
+dotnet build prototype/NativeAssistantPrototype.csproj -c Release
+  0 个警告 0 个错误
+
+dotnet publish prototype/NativeAssistantPrototype.csproj -c Release -r win-x64 --self-contained true
+  成功；产物 prototype/bin/Release/net8.0-windows/win-x64/publish/OrbytideUI.exe
+
+tools/AnythingClientProbe
+  [13] 创建工作区        4 PASS（POST /workspace/new、回传 slug、error 为 null）
+  [14] 创建失败映射      2 PASS（workspace=null 时 error 取上游 message）
+  [15] 部分字段更新      7 PASS（name/openAiTemp 下发，未设置字段不下发）
+  [16] 更新未知 slug     1 PASS（400 → AnythingApiException）
+  [17] 删除成功          2 PASS（200 空体 → true）
+  [18] 删除不存在        1 PASS（400 → false，不抛异常）
+  合计 48 PASS
+
+tools/WebProbe
+  [10] knowledge workspace manager 31 PASS
+    服务未就绪态 / 空列表 / 新建与空名校验 / 列表渲染 / XSS 转义 /
+    选择请求详情 / 设置表单 / dirty 标记 / 重置 / 保存带 requestId /
+    迟到详情不覆盖草稿 / 两段删除确认 / 删除后移出列表 / 200 行大列表
+
+tools/run-tests.ps1
+  IpcGen 0/0 | IpcProbe 32 | AgentTools 65 | SessionProbe 48 | LogProbe 22
+  ProxyProbe 4 | WebProbe 119 | AnythingRuntimeProbe 41 | AnythingClientProbe 48
+  379 checks passed in 34.1s
+```
+
+### 本阶段解决的实际问题
+
+1. **伪造上游能力：固定工作区**。源码核实结论：`pinned` 字段只存在于 `workspace_documents`（文档），`workspaces` 模型无此列；`/v1/workspace/:slug/update-pin` 接受的是 `docPath` + `pinStatus`，返回 `{message}` 而非 workspace。原实现的 `PinWorkspaceAsync` + `anything.workspace.pin` 是把文档能力错接到空间上。已连同 IPC 契约、路由、桥接、前端按钮、DTO `Pinned` 字段一并删除；文档固定语义留到 06。
+2. **`window.confirm()` 被 WebView2 静默处理**。切换工作区前的未保存提醒原本用 `confirm()`，与仓库既有约定（`history.js`「Two clicks, in place: no browser confirm()」）冲突。改为内联 `kbSwitchTarget` 两段确认。
+3. **dirty 状态与按钮可用态不同步**。输入框变化只置 `state.kbDirty`，按钮的 `disabled` 属性要等整块重渲染才更新，用户改完看不到「保存」亮起。改为输入即刷新按钮态。
+4. **迟到响应覆盖新空间**。`anything.workspace` 无条件重置草稿与 dirty，快速切换空间时旧详情会清掉新空间的编辑；`anything.search` 的迟到结果会覆盖新检索输出。现按 `requestId` 序号（`kbOpenSeq`/`kbSaveSeq`/`kbSearchSeq`）判定，过期响应只合并列表数据。
+5. **创建失败原因取不到**。上游 `/workspace/new` 失败返回 `{workspace:null,message}`，原实现读 `error` 字段恒为空。改读 `message`。
+6. **新事件未进 `PANEL_EVENTS`**。`anything.workspace`/`anything.workspace.deleted` 的 handler 已写但未登记到分发白名单，事件永远到不了。已补齐。
+
+### 未验证项（不得视为通过）
+
+- 未做 GUI 人工验证：知识库面板的实际渲染、中文名称、设置保存后的上游落库，均只由 jsdom 契约测试覆盖。
+- 未做真实服务集成验证：`create/update/delete` 的端到端调用只经过 stub `HttpMessageHandler`，未对运行中的 AnythingLLM 发过真实请求。
+- 未验证 200 行以上大列表在真实 WebView2 中的滚动性能（jsdom 只验证了 DOM 节点数）。
+- 未验证服务未就绪时「启动服务」按钮在真实环境能拉起引擎（只验证了按钮存在与文案）。
+
+### 下一阶段（06）注意事项
+
+1. `UploadAsync` 目前的 `addToWorkspaces` 只传字符串，需按上游语义改为 `addToWorkspaces` 数组并检查 `success`/`error`/`documents`/`partial`。
+2. 06 需要文档级 DTO（`DocumentItem` 的 `pinned`/`watched`/`docPath`）与文件夹接口，`AnythingClient` 需继续扩展，但不得引入裸 HTTP。
+3. 06 的采集任务要走 collector，而不是只把文件丢进目录；上游解析在 collector 侧完成。
+4. 07 的嵌入指纹要落在空间维度，与本阶段的 `WorkspaceSettings` 字段集互不覆盖。

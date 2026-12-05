@@ -352,6 +352,146 @@ window.handleMessage({
 check('full build restores the network panel', document.querySelector('#netPanel').hidden === false);
 check('full build restores the proxy nav item', document.querySelector('[data-nav="proxy"]').hidden === false);
 
+console.log('\n[10] knowledge workspace manager (Order 05)');
+// Drive the AnythingLLM knowledge pane through the real bridge dispatch, the way WebView2 does.
+const kbSent = [];
+window.chrome.webview.postMessage = message => kbSent.push(message);
+
+// --- service not ready: empty state, no fake controls ----------------------
+window.handleMessage({
+  data: { type: 'anything.state', payload: { ready: false, running: false, state: 'Unavailable', message: '' } }
+});
+window.switchPage('anything');
+check('knowledge pane is visible', !document.querySelector('#paneAnything').classList.contains('hidden'));
+check('not-ready state shows a start action, not a spinner loop', document.querySelector('#kbList').textContent.includes('未启动'));
+check('start button is present', !!document.querySelector('#kbList button'));
+
+// --- service ready with an empty list --------------------------------------
+window.handleMessage({
+  data: { type: 'anything.state', payload: { ready: true, running: false, state: 'Ready', message: '' } }
+});
+await wait(20);
+window.handleMessage({ data: { type: 'anything.workspaces', payload: { ok: true, requestId: 'r1', items: [], itemsCount: 0 } } });
+await wait(20);
+check('empty list explains itself', document.querySelector('#kbList').textContent.includes('还没有工作区'));
+check('create box present', !!document.querySelector('#kbNewName'));
+
+// --- create posts a name and carries a request id --------------------------
+const nameBox = document.querySelector('#kbNewName');
+nameBox.value = '中文知识空间';
+document.querySelector('#kbCreate').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+await wait(20);
+const created = kbSent.filter(m => m.type === 'anything.workspace.create').pop();
+check('create posted', !!created && created.name === '中文知识空间', JSON.stringify(created));
+check('create carries a request id', !!created && !!created.requestId);
+
+// --- blank name is refused without posting ---------------------------------
+const kbBeforeBlank = kbSent.filter(m => m.type === 'anything.workspace.create').length;
+nameBox.value = '   ';
+document.querySelector('#kbCreate').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+await wait(20);
+check('blank name is not posted', kbSent.filter(m => m.type === 'anything.workspace.create').length === kbBeforeBlank);
+
+// --- list render + XSS: a hostile name must not become markup --------------
+const hostile = '<img src=x onerror="alert(1)">坏名';
+window.handleMessage({
+  data: { type: 'anything.workspaces', payload: { ok: true, requestId: 'r2', items: [
+    { slug: 'ws-a', name: '正常空间', vectorCount: 12, threads: 3 },
+    { slug: 'ws-x', name: hostile, vectorCount: 0, threads: 0 }
+  ], itemsCount: 2 } }
+});
+await wait(20);
+const kbRows = [...document.querySelectorAll('#kbList .kb-item')];
+check('two workspace rows rendered', kbRows.length === 2, String(kbRows.length));
+check('hostile name is escaped, no img element', !document.querySelector('#kbList .kb-item img'));
+check('hostile name text still shown as text', document.querySelector('#kbList').textContent.includes('坏名'));
+check('row carries its slug', kbRows.some(r => r.dataset.slug === 'ws-a'));
+
+// --- selecting a workspace requests its details ----------------------------
+const wsARow = kbRows.find(r => r.dataset.slug === 'ws-a');
+wsARow.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+await wait(20);
+const opened = kbSent.filter(m => m.type === 'anything.workspace.open').pop();
+check('select posts workspace.open with the slug', !!opened && opened.slug === 'ws-a', JSON.stringify(opened));
+
+// --- detail render shows settings, not raw JSON ----------------------------
+window.handleMessage({
+  data: { type: 'anything.workspace', payload: { ok: true, requestId: opened?.requestId, item: {
+    id: 1, slug: 'ws-a', name: '正常空间', vectorCount: 12, threads: 3,
+    openAiTemp: 0.7, openAiHistory: 20, openAiPrompt: '你好', chatMode: 'chat',
+    topN: 4, similarityThreshold: 0.25, vectorSearchMode: 'default', queryRefusalResponse: ''
+  } } }
+});
+await wait(20);
+check('detail shows the name, not slug or JSON', document.querySelector('#kbDetail').textContent.includes('正常空间'));
+check('settings form renders fields', !!document.querySelector('#kbDetail [data-kbf="name"]'));
+check('temperature field present', !!document.querySelector('#kbDetail [data-kbf="openAiTemp"]'));
+check('no raw JSON blob dumped to the pane', !/[\"\\{]{2}/.test(document.querySelector('#kbDetail').textContent));
+
+// --- editing marks dirty and enables save/reset ----------------------------
+const saveBtn = document.querySelector('#kbDetail [data-kbact="save"]');
+check('save disabled before edits', saveBtn.disabled === true);
+const nameField = document.querySelector('#kbDetail [data-kbf="name"]');
+nameField.value = '改名后的空间';
+nameField.dispatchEvent(new window.Event('input', { bubbles: true }));
+await wait(20);
+check('editing enables save', document.querySelector('#kbDetail [data-kbact="save"]').disabled === false);
+check('editing enables reset', document.querySelector('#kbDetail [data-kbact="reset"]').disabled === false);
+
+// --- reset discards the draft ----------------------------------------------
+document.querySelector('#kbDetail [data-kbact="reset"]').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+await wait(20);
+check('reset clears the draft', document.querySelector('#kbDetail [data-kbf="name"]').value === '正常空间');
+check('reset disables save again', document.querySelector('#kbDetail [data-kbact="save"]').disabled === true);
+
+// --- save posts settings with a request id and marks busy ------------------
+// Re-query after reset: the detail DOM was rebuilt, so the old node is detached.
+const nameField2 = document.querySelector('#kbDetail [data-kbf="name"]');
+nameField2.value = '改名后的空间';
+nameField2.dispatchEvent(new window.Event('input', { bubbles: true }));
+document.querySelector('#kbDetail [data-kbact="save"]').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+await wait(20);
+const saved = kbSent.filter(m => m.type === 'anything.workspace.update').pop();
+check('save posted', !!saved && saved.slug === 'ws-a', JSON.stringify(saved));
+check('save carries settings', !!saved && saved.settings && saved.settings.name === '改名后的空间');
+check('save carries a request id', !!saved && !!saved.requestId);
+
+// --- late/stale detail response must not clobber a newer selection ---------
+window.handleMessage({
+  data: { type: 'anything.workspace', payload: { ok: true, requestId: 'stale-open', item: {
+    slug: 'ws-a', name: '过期详情', openAiPrompt: '不应覆盖'
+  } } }
+});
+await wait(20);
+// ws-a is still the selection but the stale requestId (not kbOpenSeq) must not reset the draft
+// that the user is mid-edit on. We assert the draft/name is not forcibly overwritten to 过期详情.
+check('stale open response does not reset the working draft',
+      document.querySelector('#kbDetail [data-kbf="name"]')?.value !== '过期详情');
+
+// --- delete needs a second, explicit confirm -------------------------------
+const beforeDel = kbSent.filter(m => m.type === 'anything.workspace.delete').length;
+document.querySelector('#kbDetail [data-kbact="delete"]').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+await wait(20);
+check('first delete click only asks', kbSent.filter(m => m.type === 'anything.workspace.delete').length === beforeDel);
+check('delete confirmation is inline (no window.confirm)', !!document.querySelector('#kbDeleteConfirm'));
+document.querySelector('#kbDeleteConfirm').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+await wait(20);
+const kbDeleted = kbSent.filter(m => m.type === 'anything.workspace.delete').pop();
+check('confirmed delete posted with the slug', !!kbDeleted && kbDeleted.slug === 'ws-a', JSON.stringify(kbDeleted));
+
+// --- delete completion removes the row -------------------------------------
+window.handleMessage({
+  data: { type: 'anything.workspace.deleted', payload: { ok: true, slug: 'ws-a', requestId: kbDeleted?.requestId } }
+});
+await wait(20);
+check('deleted workspace leaves the list', ![...document.querySelectorAll('#kbList .kb-item')].some(r => r.dataset.slug === 'ws-a'));
+
+// --- large list stays responsive (event delegation, no full innerHTML churn) -
+const many = Array.from({ length: 200 }, (_, i) => ({ slug: `ws-${i}`, name: `空间 ${i}`, vectorCount: 0, threads: 0 }));
+window.handleMessage({ data: { type: 'anything.workspaces', payload: { ok: true, requestId: 'r3', items: many, itemsCount: 200 } } });
+await wait(20);
+check('large list renders 200 rows', document.querySelectorAll('#kbList .kb-item').length === 200);
+
 console.log(failures === 0 ? '\nALL PASS' : `\n${failures} FAILED`);
 dom.window.close();
 process.exit(failures === 0 ? 0 : 1);

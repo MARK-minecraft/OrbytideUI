@@ -20,7 +20,6 @@ public static class AnythingDtos
         public long? Id { get; set; }
         public string? Name { get; set; }
         public string? Slug { get; set; }
-        public bool? Pinned { get; set; }
         public long? VectorCount { get; set; }
         public string? CreatedAt { get; set; }
         public string? LastUpdatedAt { get; set; }
@@ -31,10 +30,31 @@ public static class AnythingDtos
         public string? ChatProvider { get; set; }
         public string? ChatModel { get; set; }
         public string? OpenAiPrompt { get; set; }
+        public string? ChatMode { get; set; }
+        public string? QueryRefusalResponse { get; set; }
+        public string? VectorSearchMode { get; set; }
         public List<ThreadRef>? Threads { get; set; }
 
         [JsonExtensionData]
         public Dictionary<string, JsonElement>? Extra { get; set; }
+    }
+
+    /// <summary>
+    /// A subset of workspace settings that the user may edit. Every field is nullable: a null
+    /// means "do not change", which matches the upstream <c>POST /v1/workspace/:slug/update</c>
+    /// contract ("All keys are optional and will not update unless provided").
+    /// </summary>
+    public sealed record WorkspaceSettings
+    {
+        public string? Name { get; set; }
+        public double? OpenAiTemp { get; set; }
+        public int? OpenAiHistory { get; set; }
+        public string? OpenAiPrompt { get; set; }
+        public string? QueryRefusalResponse { get; set; }
+        public string? ChatMode { get; set; }
+        public int? TopN { get; set; }
+        public double? SimilarityThreshold { get; set; }
+        public string? VectorSearchMode { get; set; }
     }
 
     public sealed record ThreadRef
@@ -265,14 +285,43 @@ internal sealed class AnythingClient : IDisposable
         return new AnythingDtos.WorkspaceCreateResult
         {
             Workspace = result.Workspace,
-            Error = result.Error,
+            Error = result.Workspace is null ? (result.Message ?? "创建失败") : null,
         };
     }
 
     private sealed class WorkspaceCreateEnvelope
     {
         public AnythingDtos.Workspace? Workspace { get; set; }
-        public string? Error { get; set; }
+        public string? Message { get; set; }
+    }
+
+    public async Task<AnythingDtos.Workspace?> UpdateWorkspaceAsync(string slug, AnythingDtos.WorkspaceSettings settings, CancellationToken cancellationToken)
+    {
+        // Only send fields the caller actually set; null means "leave unchanged" upstream.
+        var body = new Dictionary<string, object?>();
+        if (settings.Name is not null) body["name"] = settings.Name;
+        if (settings.OpenAiTemp is not null) body["openAiTemp"] = settings.OpenAiTemp;
+        if (settings.OpenAiHistory is not null) body["openAiHistory"] = settings.OpenAiHistory;
+        if (settings.OpenAiPrompt is not null) body["openAiPrompt"] = settings.OpenAiPrompt;
+        if (settings.QueryRefusalResponse is not null) body["queryRefusalResponse"] = settings.QueryRefusalResponse;
+        if (settings.ChatMode is not null) body["chatMode"] = settings.ChatMode;
+        if (settings.TopN is not null) body["topN"] = settings.TopN;
+        if (settings.SimilarityThreshold is not null) body["similarityThreshold"] = settings.SimilarityThreshold;
+        if (settings.VectorSearchMode is not null) body["vectorSearchMode"] = settings.VectorSearchMode;
+
+        using var content = JsonContent(body);
+        var result = await SendAsync<WorkspaceEnvelope>(HttpMethod.Post, $"/workspace/{Uri.EscapeDataString(slug)}/update", content, cancellationToken);
+        return result.Workspace;
+    }
+
+    public async Task<bool> DeleteWorkspaceAsync(string slug, CancellationToken cancellationToken)
+    {
+        using var request = NewRequest(HttpMethod.Delete, $"/workspace/{Uri.EscapeDataString(slug)}");
+        using var response = await http.SendAsync(request, cancellationToken);
+        // Upstream returns 200 (no body) on success, 400 when the slug is unknown.
+        if (response.StatusCode == HttpStatusCode.BadRequest) return false;
+        response.EnsureSuccessStatusCode();
+        return true;
     }
 
     // ---- search -------------------------------------------------------------

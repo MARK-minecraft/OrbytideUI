@@ -30,6 +30,8 @@ const PANEL_EVENTS = new Set([
   'anything.state',
   'anything.notice',
   'anything.workspaces',
+  'anything.workspace',
+  'anything.workspace.deleted',
   'anything.search',
   'anything.uploaded',
 ]);
@@ -237,9 +239,54 @@ function handlePanelEvent(type, payload) {
       break;
     case 'anything.notice': showToast(payload.message || '知识库服务通知'); break;
     case 'anything.workspaces':
-      if (payload.ok) kbOutput(payload.items || []); else showToast(payload.error?.message || '读取工作区失败');
+      if (payload.ok) {
+        state.kbWorkspaces = payload.items || [];
+        renderKbList();
+      } else showToast(payload.error?.message || '读取工作区失败');
+      break;
+    case 'anything.workspace': {
+      if (payload.ok && payload.item) {
+        // 创建/更新/详情共用：合并回列表并刷新当前选中项。
+        const item = payload.item;
+        const index = state.kbWorkspaces.findIndex(w => w.slug === item.slug);
+        if (index >= 0) state.kbWorkspaces[index] = item;
+        else state.kbWorkspaces.push(item);
+
+        // 迟到响应保护：详情拉取与保存都带 requestId。只有“当前选中工作区的最新
+        // 详情”或“最近一次保存”才允许重置草稿；过期响应只合并列表数据、不碰草稿。
+        const isSelected = state.kbSelected === item.slug;
+        const isLatestOpen = isSelected && (!payload.requestId || !state.kbOpenSeq || payload.requestId === state.kbOpenSeq);
+        const isLatestSave = (!payload.requestId || !state.kbSaveSeq || payload.requestId === state.kbSaveSeq);
+
+        if (isSelected && isLatestOpen && (isLatestSave || !state.kbBusy)) {
+          state.kbDraft = null;
+          state.kbDirty = false;
+        }
+        if (isLatestSave) state.kbBusy = false;
+        state.kbSwitchTarget = null;
+        renderKbList();
+        renderKbDetail();
+      } else {
+        state.kbBusy = false;
+        showToast(payload.error?.message || '操作失败');
+      }
+      break;
+    }
+    case 'anything.workspace.deleted':
+      if (payload.ok) {
+        state.kbWorkspaces = state.kbWorkspaces.filter(w => w.slug !== payload.slug);
+        if (state.kbSelected === payload.slug) state.kbSelected = null;
+        state.kbDeleteTarget = null;
+        renderKbList();
+        renderKbDetail();
+        showToast('工作区已删除');
+      } else {
+        showToast(payload.error?.message || '删除失败');
+      }
       break;
     case 'anything.search':
+      // 丢弃迟到的旧检索响应，避免覆盖新工作区/新查询的结果。
+      if (payload.requestId && state.kbSearchSeq && payload.requestId !== state.kbSearchSeq) break;
       if (payload.ok) kbOutput(payload.items || []); else showToast(payload.error?.message || '检索失败');
       break;
     case 'anything.uploaded':

@@ -10,6 +10,8 @@ export type HostEvent =
   | "anything.search"
   | "anything.state"
   | "anything.uploaded"
+  | "anything.workspace"
+  | "anything.workspace.deleted"
   | "anything.workspaces"
   | "app.error"
   | "attachment.added"
@@ -74,6 +76,10 @@ export type HostCommand =
   | "anything.state"
   | "anything.stop"
   | "anything.upload"
+  | "anything.workspace.create"
+  | "anything.workspace.delete"
+  | "anything.workspace.open"
+  | "anything.workspace.update"
   | "anything.workspaces"
   | "app.openLicenses"
   | "app.openLogs"
@@ -145,6 +151,8 @@ export interface HostPayloads {
   "anything.search": { error?: unknown; items?: unknown; itemsCount?: unknown; ok?: unknown; requestId?: unknown; };
   "anything.state": { attempts?: unknown; collectorHealthy?: unknown; collectorPort?: unknown; hasKey?: unknown; logDirectory?: unknown; message?: unknown; ready?: unknown; running?: unknown; serverHealthy?: unknown; serverPort?: unknown; state?: unknown; };
   "anything.uploaded": { documents?: unknown; error?: unknown; message?: unknown; ok?: unknown; requestId?: unknown; };
+  "anything.workspace": { error?: unknown; item?: unknown; ok?: unknown; requestId?: unknown; };
+  "anything.workspace.deleted": { error?: unknown; ok?: unknown; requestId?: unknown; slug?: unknown; };
   "anything.workspaces": { error?: unknown; items?: unknown; itemsCount?: unknown; ok?: unknown; requestId?: unknown; };
   "app.error": { message?: unknown; path?: unknown; };
   "attachment.added": { file?: unknown; };
@@ -210,6 +218,10 @@ export interface CommandPayloads {
   "anything.state": Record<string, unknown>;
   "anything.stop": Record<string, unknown>;
   "anything.upload": { workspace?: unknown; path?: unknown; requestId?: unknown; };
+  "anything.workspace.create": { name?: unknown; requestId?: unknown; };
+  "anything.workspace.delete": { slug?: unknown; requestId?: unknown; };
+  "anything.workspace.open": { slug?: unknown; requestId?: unknown; };
+  "anything.workspace.update": { slug?: unknown; settings?: unknown; requestId?: unknown; };
   "anything.workspaces": { requestId?: unknown; };
   "app.openLicenses": Record<string, unknown>;
   "app.openLogs": Record<string, unknown>;

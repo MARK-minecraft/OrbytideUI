@@ -229,8 +229,31 @@ GET  /accepts                 支持的类型探测
 | `Client.VectorSearchAsync` | `POST /v1/workspace/:slug/vector-search` | `VectorSearchResult`（`CitationSource[]`） | topN 参数化，引用映射到 `CitationSource` |
 | `Client.UploadAsync` | `POST /v1/document/upload` | `UploadResult` | 读 `success`/`message`/`documents`，不再只看 200 |
 | `Client.HealthAsync` | `GET /api/ping` | `HealthResult?` | 健康探针 |
+| `Client.UpdateWorkspaceAsync` | `POST /v1/workspace/:slug/update` | `Workspace?` | 05：只下发用户实际改动的字段，其余省略 |
+| `Client.DeleteWorkspaceAsync` | `DELETE /v1/workspace/:slug` | `bool` | 05：200 空体 → true；上游 400 表示 slug 不存在 → false |
 
 错误模型：`AnythingApiException`（status / endpoint / requestId / 脱敏 message），400/401/403/404/409/422/429/500 分别可辨；不暴露 Authorization 或文档正文。
+
+### 6.1 05 阶段核实的上游语义（避免误用）
+
+| 端点 | 上游真实行为 | 结论 |
+|---|---|---|
+| `POST /v1/workspace/new` | 成功返回 `{workspace, message}`；失败返回 **HTTP 400** 且 `{workspace:null, message}` | 失败原因读 `message`，不是 `error` |
+| `POST /v1/workspace/:slug/update` | 「All keys are optional and will not update unless provided」 | 局部更新；未设置字段必须不下发 |
+| `DELETE /v1/workspace/:slug` | 成功 200 空体；slug 不存在时 **400**（非 404） | 400 → false，不抛异常 |
+| `POST /v1/workspace/:slug/update-pin` | 接受 `docPath` + `pinStatus`，是**文档固定**；返回 `{message}` | **不是空间固定**；`workspaces` 表无 `pinned` 列 |
+| `GET /v1/workspace/:slug` | 返回 `{workspace:[…]}`（数组，来自 `_findMany`），含 `documents`/`threads` | `workspace` 字段可能是数组，解析需容错 |
+
+### 6.2 05 阶段新增 IPC 契约
+
+| 名称 | 方向 | 字段 |
+|---|---|---|
+| `anything.workspace` | ToWeb | `error`/`item`/`ok`/`requestId` |
+| `anything.workspace.deleted` | ToWeb | `error`/`ok`/`requestId`/`slug` |
+| `anything.workspace.create` | ToHost | `name`/`requestId` |
+| `anything.workspace.open` | ToHost | `slug`/`requestId` |
+| `anything.workspace.update` | ToHost | `slug`/`settings`/`requestId` |
+| `anything.workspace.delete` | ToHost | `slug`/`requestId` |
 
 ## 7. 补丁清单（上游文件改动登记）
 

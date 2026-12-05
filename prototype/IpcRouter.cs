@@ -176,6 +176,18 @@ public sealed partial class MainWindow
                 case "anything.workspaces":
                     await ListAnythingWorkspacesAsync(GetString(message, "requestId"));
                     break;
+                case "anything.workspace.create":
+                    await CreateAnythingWorkspaceAsync(message);
+                    break;
+                case "anything.workspace.open":
+                    await OpenAnythingWorkspaceAsync(message);
+                    break;
+                case "anything.workspace.update":
+                    await UpdateAnythingWorkspaceAsync(message);
+                    break;
+                case "anything.workspace.delete":
+                    await DeleteAnythingWorkspaceAsync(message);
+                    break;
                 case "anything.search":
                     await SearchAnythingAsync(message);
                     break;

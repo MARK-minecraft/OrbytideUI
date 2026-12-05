@@ -30,6 +30,12 @@ internal static class Program
             ClientStubList();
             ClientStubError();
             ClientStubUploadSuccessFalse();
+            ClientCreateSuccess();
+            ClientCreateFailure();
+            ClientUpdatePartialFields();
+            ClientUpdateNotFound();
+            ClientDeleteSuccess();
+            ClientDeleteNotFound();
         }
         catch (Exception exception)
         {
@@ -230,5 +236,92 @@ internal static class Program
         {
             try { File.Delete(temp); } catch { }
         }
+    }
+
+    // ---- workspace CRUD through a stub handler ---------------------------------
+
+    private static void ClientCreateSuccess()
+    {
+        Console.WriteLine("[13] create workspace posts the name and returns the workspace");
+        var handler = Stub("{\"workspace\":{\"id\":79,\"name\":\"新空间\",\"slug\":\"new-space\"},\"message\":\"Workspace created\"}");
+        using var client = new AnythingClient("http://stub", () => "k", handler);
+        var result = client.CreateWorkspaceAsync("新空间", CancellationToken.None).GetAwaiter().GetResult();
+        Check("workspace returned", result.Workspace is not null);
+        Check("slug typed", result.Workspace?.Slug == "new-space");
+        Check("error is null on success", result.Error is null);
+        Check("path is /workspace/new", handler.LastPath == "/workspace/new");
+    }
+
+    private static void ClientCreateFailure()
+    {
+        Console.WriteLine("[14] create workspace maps a null workspace to an error, not a throw");
+        var handler = Stub("{\"workspace\":null,\"message\":\"A workspace by that name already exists\"}");
+        using var client = new AnythingClient("http://stub", () => "k", handler);
+        var result = client.CreateWorkspaceAsync("dup", CancellationToken.None).GetAwaiter().GetResult();
+        Check("workspace is null", result.Workspace is null);
+        Check("error surfaces the upstream message", result.Error == "A workspace by that name already exists");
+    }
+
+    private static void ClientUpdatePartialFields()
+    {
+        Console.WriteLine("[15] update sends only the fields the caller set");
+        string? capturedBody = null;
+        var handler = new StubHandler
+        {
+            Respond = request =>
+            {
+                capturedBody = request.Content is null ? null : request.Content.ReadAsStringAsync().GetAwaiter().GetResult();
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("{\"workspace\":{\"id\":79,\"slug\":\"ws\",\"name\":\"Renamed\"}}", Encoding.UTF8, "application/json"),
+                };
+            }
+        };
+
+        using var client = new AnythingClient("http://stub", () => "k", handler);
+        var settings = new AnythingDtos.WorkspaceSettings { Name = "Renamed", OpenAiTemp = 0.2 };
+        var result = client.UpdateWorkspaceAsync("ws", settings, CancellationToken.None).GetAwaiter().GetResult();
+        Check("updated workspace returned", result?.Name == "Renamed");
+        Check("body sent", capturedBody is not null);
+        Check("name is present", capturedBody is not null && capturedBody.Contains("\"name\":\"Renamed\""));
+        Check("openAiTemp is present", capturedBody is not null && capturedBody.Contains("\"openAiTemp\":0.2"));
+        Check("unset openAiHistory is omitted", capturedBody is not null && !capturedBody.Contains("openAiHistory"));
+        Check("unset openAiPrompt is omitted", capturedBody is not null && !capturedBody.Contains("openAiPrompt"));
+        Check("path is /workspace/ws/update", handler.LastPath == "/workspace/ws/update");
+    }
+
+    private static void ClientUpdateNotFound()
+    {
+        Console.WriteLine("[16] update of an unknown slug throws a 400 AnythingApiException");
+        var handler = Stub("", HttpStatusCode.BadRequest);
+        using var client = new AnythingClient("http://stub", () => "k", handler);
+        try
+        {
+            client.UpdateWorkspaceAsync("nope", new AnythingDtos.WorkspaceSettings { Name = "x" }, CancellationToken.None).GetAwaiter().GetResult();
+            Check("unknown slug throws", false, "no exception");
+        }
+        catch (AnythingApiException exception)
+        {
+            Check("exception status is 400", exception.Status == 400);
+        }
+    }
+
+    private static void ClientDeleteSuccess()
+    {
+        Console.WriteLine("[17] delete returns true on a 200 empty body");
+        var handler = Stub("", HttpStatusCode.OK);
+        using var client = new AnythingClient("http://stub", () => "k", handler);
+        var deleted = client.DeleteWorkspaceAsync("ws", CancellationToken.None).GetAwaiter().GetResult();
+        Check("delete reports success", deleted == true);
+        Check("path is /workspace/ws", handler.LastPath == "/workspace/ws");
+    }
+
+    private static void ClientDeleteNotFound()
+    {
+        Console.WriteLine("[18] delete of an unknown slug returns false, not a throw");
+        var handler = Stub("", HttpStatusCode.BadRequest);
+        using var client = new AnythingClient("http://stub", () => "k", handler);
+        var deleted = client.DeleteWorkspaceAsync("nope", CancellationToken.None).GetAwaiter().GetResult();
+        Check("delete reports not-found", deleted == false);
     }
 }

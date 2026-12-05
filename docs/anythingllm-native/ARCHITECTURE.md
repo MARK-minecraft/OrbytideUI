@@ -206,7 +206,7 @@
 
 | 领域对象 | 关键字段 | ID 规则 |
 |---|---|---|
-| `KnowledgeWorkspace` | `slug`, `name`, `id`, `chatProvider`, `chatModel`, `vectorCount`, `openAiTemp`, `similarityThreshold`, `topN`, `pinned` | 以上游 `slug` 为稳定主键；`id` 仅内部数字 |
+| `KnowledgeWorkspace` | `slug`, `name`, `id`, `chatProvider`, `chatModel`, `vectorCount`, `openAiTemp`, `similarityThreshold`, `topN`, `chatMode`, `queryRefusalResponse`, `vectorSearchMode` | 以上游 `slug` 为稳定主键；`id` 仅内部数字。**无 `pinned`**（上游 `workspaces` 表无此列，`pinned` 只在 `workspace_documents` 上） |
 | `KnowledgeDocument` | `docpath`, `name`, `folder`, `tokenEstimate`, `embedded`, `pinned`, `uploadedAt` | `docpath`（`custom-documents/<hash>-<name>.json`）全局唯一 |
 | `IngestionJob` | `jobId`, `kind`(file/url/raw/folder), `target`, `state`, `progress`, `error`, `createdAt` | `jobId` = 宿主 UUID；`state ∈ {queued,running,parsed,embedding,embedded,failed,cancelled}` |
 | `Citation` | `index`, `docpath`, `title`, `score`, `snippet`, `url` | `index` = 消息内 1 起序号，`docpath` 指向 `KnowledgeDocument` |
@@ -227,7 +227,7 @@
 | 02 内置源码与可复现构建 | 01 | S | 离线 `npm ci --omit=dev` 成功、哈希锁定 |
 | 03 双进程托管与自动初始化 | 02 | S | ✅ server+collector 同时 ready，绑定 127.0.0.1，kill 后无残留（`2b6cefd` → 本阶段） |
 | 04 类型化客户端与 IPC | 03 | S | 契约生成一致、无页面直连 |
-| 05 原生知识空间 | 04 | S | 工作区 CRUD 全走 UI，无浏览器 |
+| 05 原生知识空间 | 04 | S | ✅ 工作区 CRUD 全走 UI，无浏览器；伪造的「空间固定」已移除 |
 | 06 文档库与采集任务 | 05 | S | 上传 200 但 success=false 被正确识别 |
 | 07 嵌入与向量索引 | 06 | S | update-embeddings 完成后 vector-count 增长 |
 | 08 统一 RAG 对话与引用 | 07 + ChatPipeline | S | 引用可点击回原文，停止/重试不丢引用 |

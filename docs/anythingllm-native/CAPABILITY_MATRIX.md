@@ -3,6 +3,24 @@
 状态：01 审计产出，2026-12-05；02 已交付内置引擎与补丁；03 已交付双进程托管与自动初始化（见下方"02/03 交付状态"）。基准：`anything-llm-master` 快照 + `desktop@e3fec7c`。
 本表是交付追踪的唯一清单：每行必须有"决策 + 阶段"，不允许出现"其他"。
 
+## 05 交付状态（2026-12-05）
+
+原生知识空间管理已落地（`tools/WebProbe` 31 项 + `tools/AnythingClientProbe` 6 组 CRUD 契约测试）：
+
+| 项 | 实测结果 | 状态 |
+|---|---|---|
+| 空间列表 | `GET /workspaces` → typed `items`；支持名称/slug 过滤、200 行大列表渲染 | 已落地 |
+| 新建空间 | `POST /workspace/new`，中文名直传；空名在 UI 侧拒绝 | 已落地 |
+| 空间详情 | `GET /workspace/:slug` → 名称、向量数、会话数、设置草稿 | 已落地 |
+| 重命名与设置 | `POST /workspace/:slug/update`，只下发用户实际改动的字段 | 已落地 |
+| 删除 | `DELETE /workspace/:slug`；界面二段确认，明示「删除空间及其聊天与向量，不删全局文档库文件」 | 已落地 |
+| 设置表单字段 | name/openAiTemp/openAiHistory/openAiPrompt/queryRefusalResponse/chatMode/topN/similarityThreshold/vectorSearchMode（均经源码核实） | 已落地 |
+| 草稿与 dirty | 输入即标脏并实时刷新保存/重置按钮；重置回滚到服务端值 | 已落地 |
+| 迟到响应 | open/update/search 均带 `requestId` 序号，旧响应只合并列表不覆盖草稿 | 已落地 |
+| 无 slug 输入 | 界面只用可读名称，slug 仅作内部主键显示 | 已落地 |
+| 无原始 JSON | 详情面板不输出 JSON 字符串，字段逐项渲染 | 已落地 |
+| 空间固定 | **上游无此能力**（`pinned` 只在 `workspace_documents`），已移除而非伪造 | 不适用 |
+
 ## 03 交付状态（2026-12-05）
 
 `AnythingEngine` 状态机 + 双进程托管已落地并实测（`tools/AnythingRuntimeProbe` 42 PASS + `tools/smoke-headless.ps1` 7 PASS）：
