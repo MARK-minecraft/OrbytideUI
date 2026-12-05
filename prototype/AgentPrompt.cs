@@ -3,9 +3,9 @@ using System.Text;
 namespace NativeAssistantPrototype;
 
 /// <summary>
-/// Loads the agent system prompt shipped in prompts/system.md. The file is authored from the
-/// structure of the local leaked-prompts collection and is deliberately kept outside the
-/// compiled assembly so it can be edited without rebuilding the app.
+/// Loads the agent system prompt shipped in prompts/system.md. The file is the product's own
+/// prompt text and is deliberately kept outside the compiled assembly so it can be edited
+/// without rebuilding the app.
 /// </summary>
 internal static class AgentPrompt
 {
