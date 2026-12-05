@@ -1,0 +1,216 @@
+# OrbytideUI x AnythingLLM 原生整合架构
+
+状态：01 现状审计产出（2026-12-05）
+事实基准：`desktop` 仓库 `47c29be` + 本地 3 个未推送提交；AnythingLLM `1.20.0` 源码快照。
+本文只描述已核实的结构与决策，不含未实现功能的宣传性描述。
+
+---
+
+## 1. 现状数据流（as-is）
+
+```
+┌──────────────────────────── WPF 进程 (OrbytideUI.exe) ────────────────────────────┐
+│                                                                                   │
+│  WebView2 (https://orbytide.local/index.html, 映射 prototype/web)                  │
+│      │  window.chrome.webview.postMessage / hostObjects                           │
+│      ▼                                                                            │
+│  MainWindow.xaml.cs ── IpcRouter.cs ── 分片 Bridge                                  │
+│      │      (63 ToWeb / 67 ToHost，prototype/Ipc/Contracts.cs 为真源)               │
+│      ├─ ChatPipeline.cs ──► OpenAI 兼容 /api/chat (流式, 自带重试/停止/成本)          │
+│      ├─ SessionStore.cs  ──► <dataRoot>/sessions/…（index.json v2 + chat.json）      │
+│      ├─ ChatSettingsStore.cs ──► chat-settings.json（DPAPI + AES-GCM 保护）          │
+│      ├─ ToolPermission.cs ──► permissions.json（side-effect 审批）                   │
+│      ├─ IdeServer.cs     ──► code-server: 127.0.0.1:<port> --without-connection-token│
+│      └─ AnythingManager.cs ──► node server/index.js  (端口 3001..3032 探测)          │
+│                                    │                                              │
+└────────────────────────────────────┼──────────────────────────────────────────────┘
+                                     ▼
+        AnythingLLM server (独立 node 进程, 未受 Job 之外的监管)
+          ├─ Express: /api/v1 (API Key) + /api (JWT/session) + WS /api/agent-invocation
+          ├─ Prisma/SQLite: server/storage/anythingllm.db   ← 由 node 自己持有
+          ├─ 向量库: LanceDB (默认) server/storage/lancedb
+          └─ 文档: server/storage/documents
+        AnythingLLM collector（当前完全未启动）
+```
+
+### 1.1 关键事实（逐条有源码依据）
+
+| 事实 | 证据 |
+|---|---|
+| 界面是自有 WebView2 页面，不走 file://，用虚拟主机映射，CSP `script-src 'self'` 生效 | `MainWindow.xaml.cs:406-415` |
+| IPC 契约是单一真源，生成物由 IpcGen 产出 | `Ipc/Contracts.cs`、`web/ipc.generated.js`、`tools/IpcGen` |
+| 聊天生成完全走 OrbytideUI 自己的模型连接，**没有**调用 AnythingLLM | `ChatPipeline.cs` 全文无 Anything 调用（仅注释命中） |
+| AnythingManager 只封装 3 个 API：列工作区、向量检索、上传 | `AnythingManager.cs:357-384` |
+| AnythingManager 只启动 `server/index.js`，未启动 collector | `AnythingManager.cs:152` |
+| 知识库面板仍会打开系统浏览器 | `AnythingBridge.cs:25-43`（`Process.Start(UseShellExecute=true)`） |
+| 前端展示 `uiUrl`、手工填 API Key、原始 JSON | `web/js/knowledge.js:3,8,44`、`ChatSettings` 面板 |
+| API Key 手填后 AES-GCM 加密存盘，DPAPI/档案密钥保护数据密钥 | `AnythingManager.cs:235-348` |
+| 静态托管风险：`NODE_ENV=production` 下 server 会托管 `server/public`（快照中没有该目录），任何 GET `/` 落到 `MetaGenerator` | `server/index.js:132-160` |
+| server 监听 `app.listen(port)`，**未绑定 127.0.0.1**，默认 0.0.0.0 | `server/utils/boot/index.js:64-70` |
+| `NODE_ENV=development` 会额外开启 `/api/v/:command` 调试路由 | `server/index.js:158+` |
+| 代码 IDE 以 `--without-connection-token` 启动 | `IdeServer.cs:534` |
+
+### 1.2 结论
+
+当前状态不是"整合"，是"并置"：AnythingLLM 是一个可选的、需要用户自己去浏览器里操作的外部服务，OrbytideUI 只在旁边放了三个只读/上传按钮。知识库与聊天、会话、模型、权限之间没有任何数据流。
+
+---
+
+## 2. 目标架构（to-be）
+
+```
+┌──────────────────────────── WPF 进程 (唯一 UI 权威) ──────────────────────────────┐
+│  WebView2 页面（自有导航 / 面板 / 对话框，禁止 iframe 与外部浏览器）                 │
+│      │ IPC (Contracts.cs 真源 → IpcGen → ipc.generated.js)                        │
+│      ▼                                                                            │
+│  Knowledge 子系统（新增，受 IpcRouter 调度）                                        │
+│   ├─ KnowledgeService     生命周期：server + collector 双进程，端口/健康/重启        │
+│   ├─ KnowledgeClient      类型化 REST/SSE 客户端（唯一出口，页面永不持 Key）          │
+│   ├─ WorkspaceCatalog     工作区/文档/线程 领域模型与缓存                            │
+│   ├─ IngestionQueue       上传/链接/原始文本 → 解析 → 嵌入 → 状态机                 │
+│   └─ RagBridge            检索结果 → Citation[] → 注入 ChatPipeline 的上下文        │
+│      │                                                                            │
+│  ChatPipeline（生成权威，保留流式/停止/重试/成本/工具审批）                          │
+│      │                                                                            │
+├──────┼────────────────────────────────────────────────────────────────────────────┤
+│      ▼        (loopback only, 随机高位端口, 每次启动新 API Key)                     │
+│  AnythingLLM server   ← 无头, 不构建/不托管 frontend, NODE_ENV=production, 绑定 127.0.0.1
+│  AnythingLLM collector← 无头, 127.0.0.1, 仅 server 调用                            │
+│      ├─ SQLite (Prisma)  ├─ LanceDB  ├─ documents/  └─ models/                     │
+└───────────────────────────────────────────────────────────────────────────────────┘
+```
+
+### 2.1 权威边界（不可协商）
+
+| 领域 | 唯一权威 | 说明 |
+|---|---|---|
+| 用户界面 / 导航 / 对话框 | OrbytideUI | AnythingLLM frontend 不构建、不分发、不加载 |
+| 会话与消息历史 | OrbytideUI `SessionStore` | AnythingLLM 线程只作为 RAG 上下文的可选映射，见 §5 |
+| 模型连接与 API Key（LLM/嵌入） | OrbytideUI `ChatSettingsStore` | AnythingLLM 的 provider 配置由宿主写入，用户不直接编辑 |
+| 工具执行权限与审批 | OrbytideUI `ToolPermission` | Anything Agent 的副作用同样必须经此审批 |
+| 文档解析 / 嵌入 / 向量 / 检索 | AnythingLLM | OrbytideUI 不自己实现解析器与向量库 |
+| AnythingLLM 服务配置（env/端口/密钥） | OrbytideUI `KnowledgeService` | 由宿主生成与轮换，不暴露给页面 |
+
+**反模式（禁止）**：页面直接调 `127.0.0.1:<port>/api/v1`；两套 provider 设置；两套会话列表；两套权限弹窗。
+
+---
+
+## 3. ADR
+
+### ADR-0001 内置无头 server + collector，不构建 frontend
+- 决策：随发行物带 `server/`（含 `node_modules` 生产依赖）与 `collector/`，不构建 `frontend/`，不生成 `server/public`。
+- 理由：frontend 15 MB 源码 + 构建链，且会诱导"打开网页"的实现路径；硬约束明确禁止。
+- 后果：`NODE_ENV=production` 时 `GET /` 会走 `MetaGenerator` 返回一个无资源的 index。宿主必须**永不导航**到该地址；如需彻底消除，03 阶段用一个 3 行的补丁让 `NODE_ENV=headless` 跳过静态托管（见 ADR-0006）。
+- 退出条件：上游若提供 `--headless` 官方开关，改用官方开关并删除补丁。
+
+### ADR-0002 RAG 走"Anything 检索 + OrbytideUI 生成"
+- 决策：`POST /api/v1/workspace/:slug/vector-search` 取回 chunk，转成 `Citation[]`，由 `ChatPipeline` 组装 system 上下文并调用用户所选模型生成。
+- 理由：保留现有流式、停止、重试、token 预算、成本统计、代码工具循环与审批；避免第二套会话与配置。
+- 例外（短期）：Anything 特有 Agent 能力（web-browsing、sql-agent、create-files、MCP 工具）必须用 `/api/v1/workspace/:slug/stream-chat`（`mode=query` 或 agent 模式）。此时：
+  - 适配层只做"事件翻译"，把 SSE chunk 映射为 `chat.delta` / `agent.tool` / `chat.done`；
+  - 禁止同时写入 AnythingLLM 线程与 OrbytideUI 会话（只读回显，最终答案以 OrbytideUI 消息为准）；
+  - 退出条件：14 阶段把这几类工具移植进 `ToolRuntime` 后，该路径降级为"仅用于用户显式选择的 Agent 会话"。
+- 后果：检索与生成分离，引用可精确归因；代价是多一次 HTTP 往返。
+
+### ADR-0003 端口与生命周期
+- 决策：server 与 collector 均由宿主随机取空闲端口（高位 30000-39999 优先），显式 `SERVER_PORT` / `COLLECTOR_PORT` 注入；进程放入 kill-on-close Job Object（复用 `ChildProcesses`）。
+- 健康判定：`GET /api/ping` 200 且 `GET /api/v1/system` 返回 `vectorDB` 非空，才算 ready；仅 200 不算。
+- 崩溃处理：连续 3 次启动失败进入"降级模式"，知识库入口置灰并展示原因，聊天不受影响。
+
+### ADR-0004 服务绑定与遥测
+- 决策：必须在 03 阶段给启动器加 host 绑定补丁（`app.listen(port, "127.0.0.1")`），上游当前是 `app.listen(port)`（`server/utils/boot/index.js:68`）。
+- 遥测：写入 `.env` 的 `DISABLE_TELEMETRY=true`，并在 17 阶段用抓包/日志验证无出站。
+- 理由：硬约束 6；当前实现会监听 0.0.0.0，属必须修的安全缺陷，而非优化项。
+
+### ADR-0005 密钥与配置
+- 决策：首次启动生成 `JWT_SECRET` / `SIG_KEY` / `SIG_SALT`（32 字节随机），写入 `<dataRoot>/anything/env`（ACL 仅当前用户），API Key 继续用现有 AES-GCM+DPAPI 方案存 `anything-key.json`。
+- 页面永不可见：API Key、JWT、SIG_*、绝对路径。前端只拿领域对象。
+- 轮换：`KnowledgeService` 每次启动可生成新 API Key 并吊销旧的（`/api/v1/system/api-key/:id`），避免长期有效凭证落盘。
+
+### ADR-0006 上游补丁策略
+- 允许的补丁类型：初始化顺序、host 绑定、headless 跳过静态托管、collector 必需字段。
+- 形式：`patches/*.patch` + `tools/apply-patches.ps1`，可重复应用、可检测漂移（上游文件哈希表）。
+- 禁止：改业务逻辑、改检索算法、改数据库 schema。
+- 每处补丁必须在 `API_MAP.md` 的"补丁清单"登记：文件、原因、上游 issue、移除条件。
+
+### ADR-0007 数据目录与迁移
+- 决策：`<dataRoot>/anything/{storage,documents,lancedb,models,env,anything-key.json,logs}`；`server/storage` 通过 `STORAGE_DIR` 等价配置重定向（若上游仅支持相对路径，则用目录联接 junction，见 03 阶段实测）。
+- 迁移：16 阶段提供"从旧 AnythingLLM 安装导入"，只读旧 `storage/`，复制后校验 `vector-count` 与文档数一致才切换。
+- 备份：导出 `anything/` + `sessions/` + `chat-settings.json`，不含密钥明文。
+
+### ADR-0008 故障降级
+- 决策：知识库不可用时，聊天、代码 Agent、IDE、会话全部照常；知识库相关 UI 显示"引擎未就绪 + 原因 + 重试"，不允许静默失败或回退到浏览器。
+- 上传类操作在引擎不可用时进入本地待处理队列（`IngestionJob.state=pending`），引擎恢复后继续。
+
+---
+
+## 4. 数据目录
+
+```
+<dataRoot> (= %LOCALAPPDATA%\OrbytideUI)
+├─ sessions\                会话（index.json v2、<dir>\session.json、chat.json、workspace\、uploads\）
+├─ logs\                    app-yyyyMMdd.log / launch-<pid>.log / crash-*.log
+├─ chat-settings.json       模型连接、UI 设置
+├─ permissions.json         工具审批
+├─ profiles.json, vault.json, proxy.json
+├─ anything-key.json        AnythingLLM API Key（AES-GCM，数据密钥 DPAPI/档案密钥）
+└─ anything\                （02 阶段新增）
+   ├─ env                  SERVER_PORT/COLLECTOR_PORT/JWT_SECRET/SIG_*/DISABLE_TELEMETRY
+   ├─ storage\             anythingllm.db、documents\、lancedb\、models\
+   ├─ logs\                server.log、collector.log（滚动 7 天）
+   └─ state.json           pid、端口、启动时间、上次健康结果
+```
+
+`DataRoot.Resolve()` 已有 Preferred / Portable / Fallback 三级选择与只写探测，`anything\` 直接挂在解析结果下，不新增第二套根目录逻辑。
+
+---
+
+## 5. 领域模型与 ID 约定
+
+只定边界与命名，不提前设计接口。
+
+| 领域对象 | 关键字段 | ID 规则 |
+|---|---|---|
+| `KnowledgeWorkspace` | `slug`, `name`, `id`, `chatProvider`, `chatModel`, `vectorCount`, `openAiTemp`, `similarityThreshold`, `topN`, `pinned` | 以上游 `slug` 为稳定主键；`id` 仅内部数字 |
+| `KnowledgeDocument` | `docpath`, `name`, `folder`, `tokenEstimate`, `embedded`, `pinned`, `uploadedAt` | `docpath`（`custom-documents/<hash>-<name>.json`）全局唯一 |
+| `IngestionJob` | `jobId`, `kind`(file/url/raw/folder), `target`, `state`, `progress`, `error`, `createdAt` | `jobId` = 宿主 UUID；`state ∈ {queued,running,parsed,embedding,embedded,failed,cancelled}` |
+| `Citation` | `index`, `docpath`, `title`, `score`, `snippet`, `url` | `index` = 消息内 1 起序号，`docpath` 指向 `KnowledgeDocument` |
+| `KnowledgeThreadMapping` | `sessionId`, `workspaceSlug`, `threadSlug`, `mode`(rag/agent), `createdAt` | 主键 `(sessionId, mode)`；`sessionId` 为 OrbytideUI 会话 id |
+| `EmbeddingProfile` | `provider`, `model`, `dimensions`, `vectorDb`, `chunkSize`, `chunkOverlap` | `(provider, model, dimensions)` 组合唯一；改配置必须重建索引 |
+| `ServiceHealth` | `component`(server/collector), `state`, `port`, `pid`, `lastCheckAt`, `message` | `component` 单例 |
+
+命名规则：C# `record` 用 PascalCase；IPC 事件 `knowledge.*`；持久化 JSON 用 camelCase；上游字段名原样保留在 DTO 映射层，不污染领域模型。
+
+---
+
+## 6. 阶段依赖检查表（02-24）
+
+标记：S = 必须串行；P = 可并行；G = 门禁（不通过不得进入下一阶段）。
+
+| 阶段 | 依赖 | 类型 | 门禁 |
+|---|---|---|---|
+| 02 内置源码与可复现构建 | 01 | S | 离线 `npm ci --omit=dev` 成功、哈希锁定 |
+| 03 双进程托管与自动初始化 | 02 | S | server+collector 同时 ready，绑定 127.0.0.1，kill 后无残留 |
+| 04 类型化客户端与 IPC | 03 | S | 契约生成一致、无页面直连 |
+| 05 原生知识空间 | 04 | S | 工作区 CRUD 全走 UI，无浏览器 |
+| 06 文档库与采集任务 | 05 | S | 上传 200 但 success=false 被正确识别 |
+| 07 嵌入与向量索引 | 06 | S | update-embeddings 完成后 vector-count 增长 |
+| 08 统一 RAG 对话与引用 | 07 + ChatPipeline | S | 引用可点击回原文，停止/重试不丢引用 |
+| 09 模型/密钥/工作区设置统一 | 04 | P（与 05-08） | 只有一套 provider 配置 |
+| 10 会话线程与历史 | 08 | S | 两套会话不出现 |
+| 11 Agent 技能与 MCP | 08 | P（需 04） | 副作用经 ToolPermission |
+| 12 Flows/记忆/命令/自动化 | 11 | S | 定时任务可停用且默认关闭 |
+| 13 原创 Agent 提示词 | 11 | P | 不复制 leaked-prompts 原文 |
+| 14 代码 Agent 工具与上下文 | 08, 13 | S | 与现有工具名兼容 |
+| 15 原生 UI 设计系统 | 05-12 | P（持续） | 可访问性基线 |
+| 16 数据迁移与备份 | 05-10 | S | 迁移后计数一致 |
+| 17 安全隐私 | 03, 09 | P | 无出站遥测、密钥不进页面 |
+| 18 性能与可靠性 | 08 | P | 冷启动/首字延迟有实测 |
+| 19 自动化测试与 E2E | 全阶段 | P（持续） | 每阶段补契约测试 |
+| 20 离线安装与升级 | 02, 03 | S | 干净机无 Node 也能跑 |
+| 21 CI 与供应链 | 02 | P | 依赖锁定与 SBOM |
+| 22 文档与开源增长 | 全阶段 | P | 文档与实现一致 |
+| 23 上游同步 | 02 | P（周期性） | 补丁漂移检测通过 |
+| 24 最终验收与 RC | 全部 | S | 矩阵每行有结论 |
+
+可并行簇：{09, 11, 13, 17, 19, 22} 可在 05-08 落地期间启动；其余串行。

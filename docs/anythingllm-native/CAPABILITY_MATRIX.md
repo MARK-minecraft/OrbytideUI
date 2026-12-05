@@ -1,0 +1,144 @@
+# AnythingLLM 能力矩阵（1.20.0 → OrbytideUI 原生整合）
+
+状态：01 审计产出，2026-12-05。基准：`anything-llm-master` 快照 + `desktop@47c29be`。
+本表是交付追踪的唯一清单：每行必须有"决策 + 阶段"，不允许出现"其他"。
+
+## 统计
+
+- 路由总数 **282**：公共 `/api/v1/**` **70** 条（API Key），内部 `/api/**` **212** 条（JWT/session），另有 WS `/api/agent-invocation/:uuid`。
+- 模块 23 个：admin、agentFileServer、agentFlows、agentSkillWhitelist、agentWebsocket、browserExtension、chat、communityHub、document、embedManagement、invite、mcpServers、memory、modelRouter、scheduledJobs、system、telegram、themePalettes、utils、webPush、workspaceThreads、workspaces、workspacesParsedFiles。
+- LLM provider 41 个（`server/utils/helpers/index.js` 的 provider 分支）；嵌入引擎 14 个；向量库 10 个（`vectorDbProviders` 目录 11 项，含 `base.js`）；Agent 插件 21 个；collector 路由 7 条、解析器 9 类（pdf/docx/xlsx/epub/mbox/audio/image/txt/office-mime）。
+
+## 图例
+
+| 标记 | 含义 |
+|---|---|
+| 直接 | 有稳定公共 API，OrbytideUI 直接调用并渲染自有 UI |
+| 适配 | 有 API 但语义需要包装（分页、部分成功、SSE 翻译、字段映射） |
+| 不适用 | 单用户桌面场景无意义或与硬约束冲突 |
+| 暂缺 | 上游无公共 API，需补丁或内部适配器（须在 API_MAP 登记） |
+| 风险 | 现状或上游存在安全/隐私缺陷，必须先修 |
+
+## A. 知识空间（工作区）
+
+| 能力 | 上游证据 | 现状 | 决策 | 阶段 |
+|---|---|---|---|---|
+| 工作区创建 | `POST /api/v1/workspace/new` | 无 | 直接 | 05 |
+| 工作区列表 | `GET /api/v1/workspaces` | 有（原样 JSON 打到面板） | 适配：DTO 化 | 05 |
+| 工作区详情 | `GET /api/v1/workspace/:slug` | 无 | 直接 | 05 |
+| 工作区改名/设置（温度、阈值、topN、系统提示、chatProvider/Model） | `POST /api/v1/workspace/:slug/update` | 无 | 直接 | 05/09 |
+| 固定工作区 | `POST /api/v1/workspace/:slug/update-pin` | 无 | 直接 | 05 |
+| 删除工作区 | `DELETE /api/v1/workspace/:slug` | 无 | 直接 + 二次确认 | 05 |
+| 删除保护 | `workspaceDeletionProtection.js` | 无 | 适配：删除前要求输入名称 | 05 |
+| 模型能力探测 | `GET /api/v1/workspace/:slug/llm-capabilities` | 无 | 直接（决定是否显示 Agent/工具） | 05 |
+| 推荐问题 | `GET/POST /api/v1/workspace/:slug/suggested-messages` | 无 | 直接（可延后到 15） | 05 |
+| 工作区统计（文档数/向量数） | `GET /api/v1/system/vector-count` + documents | 无 | 适配 | 18 |
+
+## B. 文档库与采集
+
+| 能力 | 上游证据 | 现状 | 决策 | 阶段 |
+|---|---|---|---|---|
+| 上传本地文件 | `POST /api/v1/document/upload` | 有（只传 `addToWorkspaces`，不解析响应） | 适配：HTTP 200 仍可能 `success=false`，按字段判成败 | 06 |
+| 上传到指定文件夹 | `POST /api/v1/document/upload/:folderName` | 无 | 直接 | 06 |
+| URL 采集 | `POST /api/v1/document/upload-link` + collector `/process-link` | 无 | 适配：异步，需轮询 `document-processing-status` | 06 |
+| 原始文本 | `POST /api/v1/document/raw-text` | 无 | 直接 | 06 |
+| 数据连接器（GitHub/GitLab/Obsidian/网站抓取） | 1.20 无独立 REST；社区 Hub 仅分发脚本（`communityHubDownloadsEnabled.js`） | 无 | 暂缺：先做 URL/文件夹两类，连接器留到 12 评估 | 06/12 |
+| 文档列表与分页 | `GET /api/v1/documents`（`?folder=`、`?page=`） | 无 | 适配：游标式分页 | 06 |
+| 按文件夹列出 | `GET /api/v1/documents/folder/:folderName` | 无 | 直接 | 06 |
+| 文件夹创建/删除/移动 | `POST /api/v1/document/create-folder`、`DELETE /remove-folder`、`POST /move-files` | 无 | 直接 | 06 |
+| 文档删除 | `DELETE /api/v1/system/remove-documents`（docpaths 数组）；内部 `/api/system/remove-document(s)` | 无 | 适配：先删向量再删文件，需确认返回 | 06 |
+| 文档固定 | 工作区文档 `pinned`（`workspaces.js` 更新逻辑） | 无 | 直接 | 06 |
+| 解析文件管理 | `GET /workspace/:slug/parsed-files`、`POST /parse`、`/move-parsed-files`、`DELETE /delete-parsed-files` | 无 | 适配 | 06 |
+| 嵌入到工作区 | `POST /api/v1/workspace/:slug/update-embeddings` | 无 | 直接（这是唯一真正入库的调用） | 07 |
+| 解析即嵌入 | `POST /workspace/:slug/upload-and-embed` | 无 | 直接 | 07 |
+| 移除并反嵌入 | `DELETE /workspace/:slug/remove-and-unembed` | 无 | 直接 | 07 |
+| 重置向量库 | `DELETE /workspace/:slug/reset-vector-db` | 无 | 直接 + 危险确认 | 07 |
+| 嵌入进度/队列 | `GET /workspace/:slug/embed-progress`、`DELETE /embed-queue` | 无 | 适配：进度是轮询不是推送 | 07 |
+| 接受的文件类型 | `GET /api/v1/document/accepted-file-types` | 无 | 直接（文件选择器过滤） | 06 |
+| 元数据 schema | `GET /api/v1/document/metadata-schema` | 无 | 直接（可延后） | 06 |
+
+## C. 嵌入与向量
+
+| 能力 | 上游证据 | 现状 | 决策 | 阶段 |
+|---|---|---|---|---|
+| 嵌入引擎选择 | `server/utils/EmbeddingEngines/` 14 个 | 无 | 适配：由 OrbytideUI 设置页统一写入 | 07/09 |
+| 向量库选择 | 10 个 provider（`base.js` 不算），默认 lancedb | 无 | 直接：桌面只暴露 lancedb + 可选 pgvector | 07 |
+| 分块参数 | `TextSplitter`（chunk size/overlap） | 无 | 适配：写入 env 后需重启 | 07 |
+| 向量计数校验 | `GET /api/v1/system/vector-count` | 无 | 直接（每次嵌入后断言增长） | 07 |
+| 单工作区检索 | `POST /api/v1/workspace/:slug/vector-search` | 有（`topN=4` 写死，原始 JSON） | 适配：`topN` 来自工作区设置，返回 `Citation[]` | 07/08 |
+| 跨工作区检索 | `POST /api/workspace/search` | 无 | 适配（内部端点，需 session 或改公共路径） | 08 |
+| 文档重排（rerank） | 仅 `aibitat/utils/toolReranker.js`（工具选择，非文档） | 无 | 暂缺：不自建；靠相似度阈值 + topN 控制 | 08 |
+| 相似度阈值 | 工作区设置 `similarityThreshold` | 无 | 直接 | 08 |
+
+## D. 对话与引用
+
+| 能力 | 上游证据 | 现状 | 决策 | 阶段 |
+|---|---|---|---|---|
+| RAG 非流式对话 | `POST /api/v1/workspace/:slug/chat` | 无 | 直接（仅测试/回退用） | 08 |
+| RAG 流式对话 | `POST /api/v1/workspace/:slug/stream-chat`（SSE） | 无 | 适配：SSE → `chat.delta` 翻译 | 08 |
+| 线程流式对话 | `POST /api/v1/workspace/:slug/thread/:threadSlug/stream-chat` | 无 | 适配 | 10 |
+| OpenAI 兼容入口 | `POST /api/v1/openai/chat/completions` 等 5 条 | 无 | 不适用（自有 ChatPipeline） | — |
+| 附件 | `stream.js` 的 `attachments`（文件/图片） | 无 | 适配：先上传再引用 docpath | 08 |
+| 来源引用 | `apiChatHandler.js` `sources`、`stream.js` 逐条 push | 无 | 适配：映射 `Citation[]`，可点击回原文 | 08 |
+| 语音合成 | `GET /workspace/:slug/tts/:chatId` | 无 | 不适用（桌面可用系统 TTS） | — |
+| 语音转写 | `POST /api/system/transcribe-audio`（whisper） | 无 | 直接（可选，默认关闭） | 18 |
+| 消息反馈 | `POST /workspace/:slug/chat-feedback/:chatId` | 无 | 直接（可延后） | 15 |
+| 提示历史 | `GET/DELETE /workspace/:slug/prompt-history` | 无 | 直接 | 10 |
+
+## E. 线程与会话
+
+| 能力 | 上游证据 | 现状 | 决策 | 阶段 |
+|---|---|---|---|---|
+| 线程创建/列表 | `POST /thread/new`、`GET /workspace/:slug/threads` | 无 | 适配：仅当用户选"Anything Agent 会话"才建线程 | 10 |
+| 线程改名/删除/批量删 | `POST /thread/:threadSlug/update`、`DELETE`、`DELETE /thread-bulk-delete` | 无 | 适配 | 10 |
+| 线程消息 | `GET /thread/:threadSlug/chats`、`update-chat`、`delete-edited-chats` | 无 | 适配 | 10 |
+| 线程分支 | `POST /workspace/:slug/thread/fork` | 无 | 不适用 | — |
+| 会话导出 | `GET /api/v1/system/export-chats`、`POST /export-chat/:type` | 无 | 直接（导出 md/json） | 16 |
+| 会话删除 | `POST/DELETE /system/workspace-chats` | 无 | 适配 | 16 |
+
+## F. Agent / MCP / Flows / 自动化
+
+| 能力 | 上游证据 | 现状 | 决策 | 阶段 |
+|---|---|---|---|---|
+| Agent 技能集 | `server/utils/agents/aibitat/plugins/`：filesystem、create-files、web-browsing、web-scraping、sql-agent、gmail、google-calendar、outlook、memory、generate-image、rechart、summarize、request-user-input、router-classifier、chat-history、file-history、cli、websocket、http-socket 等 21 个 | 无 | 适配：白名单只开桌面可用项（filesystem/create-files/web/mcp/sql） | 11 |
+| 技能可用性探测 | `GET /api/agent-skills/*/is-available` | 无 | 直接 | 11 |
+| 技能白名单 | `POST /api/agent-skills/whitelist/add` | 无 | 直接（默认全关，用户逐项开） | 11 |
+| Agent 实时通道 | WS `/api/agent-invocation/:uuid`（express-ws） | 无 | 适配：WS → IPC 事件桥 | 11 |
+| Agent 产物（文件/图片） | `GET /agent-skills/generated-files/:filename`、`/image-generation/generated-images/:filename`、`/api/v1/document/generated-files/:filename` | 无 | 直接（写入会话 workspace 后打开） | 11/14 |
+| MCP 服务管理 | `/api/v1/mcp-servers` 7 条 + 内部 `/api/mcp-servers/*` toggle | 无 | 直接（默认关闭，需用户显式启用） | 11 |
+| Agent Flows CRUD | `/api/agent-flows/save`、`list`、`:uuid`、`toggle` | 无 | 适配 | 12 |
+| Agent Flows 执行 | `POST /agent-flows/:uuid/run` **在上游被注释掉**（`agentFlows.js:105`），仅定时任务与内部执行器可跑 | 无 | 暂缺：需补丁开放或经 scheduled-job 间接触发 | 12 |
+| 记忆 | `GET/POST /workspaces/:slug/memories`、`PUT/DELETE /memories/:id`、`promote`、`demote` | 无 | 直接 | 12 |
+| 定时任务 | `/api/scheduled-jobs` 11 条（CRUD/toggle/trigger/runs） | 无 | 适配：默认关闭，需显式开启 | 12 |
+| Slash 命令预设 | `/api/system/slash-command-presets` 4 条 | 无 | 直接（映射自有命令面板） | 12 |
+| Prompt 变量 | `/api/system/prompt-variables` 4 条 | 无 | 直接 | 12 |
+| 模型路由 | `/api/model-routers` 9 条 | 无 | 直接（延后，先单模型） | 12 |
+
+## G. 系统 / 安全 / 运维
+
+| 能力 | 上游证据 | 现状 | 决策 | 阶段 |
+|---|---|---|---|---|
+| 首次初始化 | `GET/POST /api/onboarding`、`GET /api/setup-complete` | 无（依赖手装） | 适配：宿主代跑，用户看不到 | 03 |
+| API Key 自助生成 | `/api/system/api-keys` 3 条 | 有（用户手工粘贴） | 改为宿主生成并加密保存 | 03/09 |
+| 环境配置写入 | `POST /api/system/update-env`、`GET /env-dump` | 无 | 适配：仅宿主调用，白名单字段 | 09 |
+| 系统设置读取 | `GET /api/v1/system` | 无 | 直接（健康/版本/向量库） | 03 |
+| 事件日志 | `/api/system/event-logs` | 无 | 直接（排查用，默认关） | 17 |
+| 指标 | `GET /api/utils/metrics` | 无 | 直接 | 18 |
+| 多用户/角色/邀请 | `admin.js`、`invite.js`、`multiUserProtected.js` | 无 | 不适用（单用户） | — |
+| Embed 小组件 | `/api/v1/embed*` 6 条、`embedManagement.js` 6 条 | 无 | 不适用（无对外站点） | — |
+| 社区 Hub | `/api/community-hub/*` 8 条 | 无 | 不适用（外部内容分发） | — |
+| Telegram | `/api/telegram/*` 10 条 | 无 | 不适用 | — |
+| 浏览器扩展 | `/api/browser-extension/*` 17 条 | 无 | 不适用 | — |
+| Web Push | `/api/web-push/*` 2 条 | 无 | 不适用 | — |
+| 主题色板 | `GET /api/system/theme-palettes` | 无 | 不适用（自有设计系统） | — |
+| 服务绑定 | `app.listen(port)` 未指定 host（`utils/boot/index.js:68`） | 监听 0.0.0.0 | 风险：必须打补丁绑 127.0.0.1 | 03 |
+| 遥测 | `setupTelemetry()`（`boot/index.js:72`） | 未知（未设 `DISABLE_TELEMETRY`） | 风险：默认关闭并验证 | 17 |
+| 静态前端托管 | `NODE_ENV!=="development"` 时托管 `server/public` 并回退 `MetaGenerator` | 会返回无资源 index | 风险：headless 模式跳过 + 永不导航 | 03 |
+| 调试路由 | `NODE_ENV=development` 打开 `/api/v/:command` | 未启用 | 风险：生产永不开 development | 03 |
+
+## 追踪规则
+
+1. 每行实现后把"阶段"改为"完成 @<提交哈希>"，并在 `EXECUTION_LOG.md` 留证据。
+2. 新增能力（上游 1.21+）先补本表再写代码。
+3. "不适用"必须写理由，不允许留空。
+4. 任何"暂缺"在 `API_MAP.md` 的补丁清单有对应条目。

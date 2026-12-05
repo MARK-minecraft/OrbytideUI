@@ -1,0 +1,236 @@
+# API_MAP：AnythingLLM 1.20.0 接口地图
+
+状态：01 审计产出，2026-12-05。来源：快照源码静态解析（282 条路由，去重后）。
+用途：OrbytideUI 只允许通过本文件登记过的端点访问 AnythingLLM；新端点先补表再写代码。
+
+## 0. 认证与边界
+
+| 面 | 前缀 | 认证 | 使用者 |
+|---|---|---|---|
+| 公共 API | `/api/v1/**` | `Authorization: Bearer <API Key>`（`validApiKey.js`，失败 403 `No valid api key found.`） | OrbytideUI `KnowledgeClient` |
+| 内部 API | `/api/**` | `validatedRequest`（JWT/session cookie），单用户模式宽松 | 仅当公共 API 缺口时，经同一客户端调用 |
+| WebSocket | `/api/agent-invocation/:uuid` | 同上（express-ws，`agentWebsocket.js`） | Agent 流式通道 |
+| collector | `:COLLECTOR_PORT` 独立进程 | **无认证** | 只允许 server 调用，宿主不对页面暴露 |
+
+硬规则：API Key 只在宿主进程内存与加密文件里出现；页面拿不到端口、Key、JWT。
+
+## 1. 公共 API `/api/v1`（70 条）
+
+### 1.1 auth / system / user
+| 方法 | 路径 | 用途 | 备注 |
+|---|---|---|---|
+| GET | `/v1/auth` | 校验 Key 是否有效 | 启动自检用 |
+| GET | `/v1/system` | 版本、向量库、设置摘要 | 健康判定的一部分 |
+| GET | `/v1/system/vector-count` | 全局向量数 | 嵌入后断言增长 |
+| GET | `/v1/system/env-dump` | 环境变量（脱敏） | 仅诊断，禁止展示给用户 |
+| POST | `/v1/system/update-env` | 写 env | 白名单字段，仅宿主 |
+| GET | `/v1/system/export-chats` | 导出会话 | 16 阶段 |
+| DELETE | `/v1/system/remove-documents` | 按 docpaths 删文档 | 唯一公共删除入口 |
+| GET | `/v1/users` | 用户列表 | 单用户不适用 |
+| GET | `/v1/users/:id/issue-auth-token` | 签发 JWT | 宿主内部用 |
+
+### 1.2 工作区
+| 方法 | 路径 | 用途 |
+|---|---|---|
+| POST | `/v1/workspace/new` | 新建工作区 |
+| GET | `/v1/workspaces` | 列表 |
+| GET | `/v1/workspace/:slug` | 详情（含 documents、threads） |
+| DELETE | `/v1/workspace/:slug` | 删除 |
+| POST | `/v1/workspace/:slug/update` | 改名/温度/阈值/topN/prompt/模型 |
+| GET | `/v1/workspace/:slug/chats` | 历史消息 |
+| POST | `/v1/workspace/:slug/update-embeddings` | **文档真正入库** |
+| POST | `/v1/workspace/:slug/update-pin` | 固定/取消固定文档或工作区 |
+| POST | `/v1/workspace/:slug/chat` | 非流式对话 |
+| POST | `/v1/workspace/:slug/stream-chat` | 流式对话（SSE） |
+| POST | `/v1/workspace/:slug/vector-search` | 检索 |
+
+### 1.3 文档
+| 方法 | 路径 | 用途 | 备注 |
+|---|---|---|---|
+| POST | `/v1/document/upload` | 上传文件（multipart） | **200 仍可能 `success:false`** |
+| POST | `/v1/document/upload/:folderName` | 上传到文件夹 | 同上 |
+| POST | `/v1/document/upload-link` | URL 采集 | 异步，需轮询状态 |
+| POST | `/v1/document/raw-text` | 原始文本 | 直接可嵌入 |
+| GET | `/v1/documents` | 文档列表 | `?folder=`、`?page=` |
+| GET | `/v1/documents/folder/:folderName` | 按文件夹列出 | |
+| GET | `/v1/document/accepted-file-types` | 支持的类型 | 文件选择器过滤 |
+| GET | `/v1/document/metadata-schema` | 元数据 schema | |
+| GET | `/v1/document/:docName` | 单文档详情 | |
+| POST | `/v1/document/create-folder` | 建文件夹 | |
+| DELETE | `/v1/document/remove-folder` | 删文件夹 | |
+| POST | `/v1/document/move-files` | 移动文档 | |
+| GET | `/v1/document/generated-files/:filename` | Agent 产物下载 | |
+
+### 1.4 线程 / MCP / Embed / OpenAI 兼容
+| 方法 | 路径 | 用途 |
+|---|---|---|
+| POST | `/v1/workspace/:slug/thread/new` | 建线程 |
+| POST | `/v1/workspace/:slug/thread/:threadSlug/update` | 改名 |
+| DELETE | `/v1/workspace/:slug/thread/:threadSlug` | 删线程 |
+| GET | `/v1/workspace/:slug/thread/:threadSlug/chats` | 线程消息 |
+| POST | `/v1/workspace/:slug/thread/:threadSlug/chat` | 非流式 |
+| POST | `/v1/workspace/:slug/thread/:threadSlug/stream-chat` | 流式 |
+| GET | `/v1/mcp-servers` | MCP 列表 |
+| POST | `/v1/mcp-servers/new` | 新增 |
+| POST | `/v1/mcp-servers/reload` | 重载 |
+| POST | `/v1/mcp-servers/:name/update` | 更新 |
+| POST | `/v1/mcp-servers/:name/toggle` | 启停 |
+| POST | `/v1/mcp-servers/:name/toggle-tool` | 单工具开关 |
+| DELETE | `/v1/mcp-servers/:name` | 删除 |
+| GET | `/v1/openai/models` | 兼容层模型 |
+| POST | `/v1/openai/chat/completions` | 兼容层对话 |
+| POST | `/v1/openai/images/generations` | 兼容层图片 |
+| POST | `/v1/openai/embeddings` | 兼容层嵌入 |
+| GET | `/v1/openai/vector_stores` | 兼容层向量库 |
+
+### 1.5 admin / embed（单用户不适用，保留登记）
+`GET /v1/admin/is-multi-user-mode`、`GET|POST|DELETE /v1/admin/users*`、`GET|POST|DELETE /v1/admin/invite*`、`GET|POST /v1/admin/workspaces/:id/users`、`POST /v1/admin/workspace-chats`、`POST /v1/admin/preferences`；
+`GET|POST|DELETE /v1/embed*`（6 条，对外站点小组件）。
+
+## 2. 内部 API `/api`（212 条）
+
+### 2.1 工作区与文档（workspaces 30 / parsed 5 / document 2）
+```
+POST /workspace/new | POST /workspace/:slug/update | POST /workspace/:slug/upload
+POST /workspace/:slug/upload-link | POST /workspace/:slug/update-embeddings
+POST /workspace/:slug/upload-and-embed | DELETE /workspace/:slug/reset-vector-db
+DELETE /workspace/:slug/remove-and-unembed | DELETE /workspace/:slug
+GET /workspaces | GET /workspace/:slug | GET /workspace/:slug/llm-capabilities
+GET /workspace/:slug/chats | DELETE /workspace/:slug/delete-chats
+DELETE /workspace/:slug/delete-edited-chats | POST /workspace/:slug/update-chat
+POST /workspace/:slug/chat-feedback/:chatId | GET|POST /workspace/:slug/suggested-messages
+POST /workspace/:slug/update-pin | GET /workspace/:slug/tts/:chatId
+POST /workspace/:slug/thread/fork | PUT /workspace/workspace-chats/:id
+GET|DELETE /workspace/:slug/prompt-history | DELETE /workspace/:slug/prompt-history/:id
+POST /workspace/search | GET /workspace/:slug/embed-progress
+DELETE /workspace/:slug/embed-queue | GET /workspace/:slug/is-agent-command-available
+POST /document/create-folder | POST /document/move-files
+GET /workspace/:slug/parsed-files | POST /workspace/:slug/parse
+POST /workspace/:slug/embed-parsed-file/:fileId | POST /workspace/:slug/move-parsed-files
+DELETE /workspace/:slug/delete-parsed-files
+```
+
+### 2.2 对话流（chat 2）
+```
+POST /workspace/:slug/stream-chat
+POST /workspace/:slug/thread/:threadSlug/stream-chat
+```
+
+### 2.3 线程（workspaceThreads 8）
+```
+POST /workspace/:slug/thread/new | GET /workspace/:slug/threads
+DELETE /workspace/:slug/thread/:threadSlug | DELETE /workspace/:slug/thread-bulk-delete
+GET /workspace/:slug/thread/:threadSlug/chats | POST .../update
+DELETE .../delete-edited-chats | POST .../update-chat
+```
+
+### 2.4 Agent（agentFlows 5 / skillWhitelist 5 / fileServer 2 / WS 1）
+```
+POST /agent-flows/save | GET /agent-flows/list | GET|DELETE /agent-flows/:uuid
+POST /agent-flows/:uuid/toggle
+GET /agent-skills/filesystem-agent/is-available
+GET /agent-skills/create-files-agent/is-available
+GET /agent-skills/image-generation/is-available
+GET /agent-skills/custom-skills-and-mcp/is-available
+POST /agent-skills/whitelist/add
+GET /agent-skills/generated-files/:filename
+GET /image-generation/generated-images/:filename
+WS  /agent-invocation/:uuid
+```
+注意：`POST /agent-flows/:uuid/run` 在源码中被注释（`agentFlows.js:105`），执行只发生在定时任务与内部执行器。
+
+### 2.5 记忆 / 定时 / 命令 / 变量 / 路由
+```
+GET|POST /workspaces/:slug/memories | PUT|DELETE /memories/:memoryId
+POST /memories/:memoryId/promote | POST /memories/:memoryId/demote/:slug
+GET /scheduled-jobs | POST /scheduled-jobs/new | GET|PUT|DELETE /scheduled-jobs/:id
+POST /scheduled-jobs/:id/toggle | POST /scheduled-jobs/:id/trigger
+GET /scheduled-jobs/:id/runs | GET /scheduled-jobs/runs/:runId
+POST /scheduled-jobs/runs/:runId/:action | GET /scheduled-jobs/available-tools
+GET|POST /system/slash-command-presets | POST|DELETE /system/slash-command-presets/:id
+GET|POST /system/prompt-variables | PUT|DELETE /system/prompt-variables/:id
+GET /model-routers | GET|POST|PUT|DELETE /model-routers/:id
+POST /model-routers/:id/rules/new | PUT /model-routers/:id/rules/reorder
+PUT|DELETE /model-routers/:id/rules/:ruleId
+```
+
+### 2.6 MCP（5）
+```
+GET /mcp-servers/list | GET /mcp-servers/force-reload
+POST /mcp-servers/toggle | POST /mcp-servers/toggle-tool | POST /mcp-servers/delete
+```
+
+### 2.7 system（57，仅列出宿主可能用到的）
+```
+GET /ping | GET /setup-complete | GET|POST /onboarding | GET /migrate
+GET /system/check-token | GET /system/refresh-user | GET|POST /system/multi-user-mode
+POST /system/update-env | GET /system/local-files | GET /system/local-files/search
+POST /system/local-files/by-docpaths | GET /system/document-processing-status
+GET /system/accepted-document-types | GET /system/system-vectors
+DELETE /system/remove-document | DELETE /system/remove-documents | DELETE /system/remove-folder
+GET|POST /system/default-system-prompt | GET|POST /system/api-keys
+POST /system/generate-api-key | DELETE /system/api-key/:id
+POST /system/custom-models | POST|DELETE /system/event-logs
+POST /system/workspace-chats | DELETE /system/workspace-chats/:id
+GET /system/export-chats | POST /system/user
+POST /system/transcribe-audio | POST /system/validate-sql-connection
+GET /system/logo | GET /system/footer-data | GET /system/support-email
+GET /system/custom-app-name | POST /system/upload-logo | GET /system/is-default-logo
+GET /system/remove-logo | GET /system/pfp/:id | POST /system/upload-pfp
+DELETE /system/remove-pfp | POST /system/request-token | GET /request-token/sso/simple
+POST /system/recover-account | POST /system/reset-password | POST /system/update-password
+GET /system/multi-user-mode | GET /env-dump | GET /system/theme-palettes
+```
+其余 30 余条为头像/登录/多用户分支，单用户路径不调用。
+
+### 2.8 明确不调用（单用户桌面）
+`/api/admin/*`(17)、`/api/invite/*`(2)、`/api/telegram/*`(10)、`/api/browser-extension/*`(17)、`/api/embedManagement`+`/embeds*`(6)、`/api/community-hub/*`(8)、`/api/web-push/*`(2)。
+
+## 3. collector（独立进程，默认 8888）
+
+```
+POST /process                 单文件解析
+POST /parse                   批量/文件夹解析
+POST /process-link            URL 抓取
+POST /util/get-link           仅取链接元数据
+POST /util/convert-audio-to-wav
+POST /process-raw-text        原始文本切分
+GET  /accepts                 支持的类型探测
+```
+无认证：必须只监听 127.0.0.1，且只由 server 调用（03 阶段验证）。
+
+## 4. 流式协议（SSE）
+
+- 帧格式：`data: <json>\n\n`（`writeResponseChunk`，`utils/helpers/chat/responses.js:354`）。
+- `type` 取值：`textResponse`、`textResponseChunk`、`finalizeResponseStream`、`abort`、`promptChatId`、`modelRouteNotification`；Agent 模式另有 `statusResponse`、`agentInitWebsocketConnection`。
+- 引用（sources）在 finalize 前后随 chunk 返回；Agent 深度研究的结果在 `sources` 数组里逐条 push。
+- 中断：客户端断开时上游丢弃后续 chunk（不抛 `ERR_STREAM_WRITE_AFTER_END`）；OrbytideUI 的"停止"应直接取消 HTTP 请求。
+
+## 5. 语义陷阱（实现前必读）
+
+1. **上传 200 ≠ 成功**：`/document/upload` 返回 `{success, message, documents:[...]}`，解析失败/重复文件时 `success=false`。必须读字段，不看状态码。
+2. **上传不等于入库**：文件只进了 `documents/`，必须再调 `update-embeddings`（或 `upload-and-embed`）才进向量库；`vector-count` 增长才算完成。
+3. **删除是两步**：先 `remove-and-unembed` 或 `system/remove-documents`，再确认文档列表消失；只删文件会留孤儿向量。
+4. **检索无分页**：`vector-search` 返回固定 topN，靠 `topN` + `similarityThreshold` 控制。
+5. **进度靠轮询**：`embed-progress` 不是推送；建议 500 ms 轮询 + 指数退避，最长 10 分钟。
+6. **线程与工作区分离**：线程消息不回写工作区 `chats`，两套历史不能混用（ADR-0002）。
+7. **内部端点的 302**：未登录访问 `/api/*` 会重定向到登录页，HTTP 客户端默认跟随会拿到 HTML，必须在客户端禁用自动重定向并把 3xx 当作"未认证"。
+8. **env-dump 泄露面**：返回含路径与密钥占位，永不进页面/日志明文。
+
+## 6. OrbytideUI 当前已封装（3 条）
+
+| 方法 | 路径 | 封装处 | 问题 |
+|---|---|---|---|
+| GET | `/workspaces` | `AnythingManager.ListWorkspacesAsync` | 原始 JSON 直接送前端 |
+| POST | `/workspace/:slug/vector-search` | `AnythingManager.VectorSearchAsync` | topN 写死 4，无引用映射 |
+| POST | `/document/upload` | `AnythingManager.UploadAsync` | 不读 `success`，不触发嵌入 |
+
+## 7. 补丁清单（上游文件改动登记）
+
+| 编号 | 文件 | 原因 | 移除条件 | 阶段 |
+|---|---|---|---|---|
+| P-001 | `server/utils/boot/index.js` | `app.listen(port)` 未绑定 host，需 `127.0.0.1` | 上游支持 `SERVER_HOST` | 03 |
+| P-002 | `server/index.js` | `NODE_ENV=production` 托管 `public` 并回退 `MetaGenerator`，headless 需跳过 | 上游提供 headless 开关 | 03 |
+| P-003 | `server/endpoints/agentFlows.js` | `POST /agent-flows/:uuid/run` 被注释，若 12 阶段需要手动运行 | 上游恢复该路由 | 12 |
+
+补丁以 `patches/*.patch` 形式存放，`tools/apply-patches.ps1` 幂等应用并检测漂移（记录原文件 SHA-256）。
