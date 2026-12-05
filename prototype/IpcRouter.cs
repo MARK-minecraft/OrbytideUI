@@ -173,20 +173,11 @@ public sealed partial class MainWindow
                 case "anything.stop":
                     StopAnythingAsync();
                     break;
-                case "anything.key":
-                    anything.SetApiKey(GetString(message, "key"));
-                    SendAnythingState();
-                    break;
                 case "anything.workspaces":
-                    await AnythingJsonAsync("anything.workspaces",
-                        () => anything.ListWorkspacesAsync(CancellationToken.None));
+                    await ListAnythingWorkspacesAsync(GetString(message, "requestId"));
                     break;
                 case "anything.search":
-                    await AnythingJsonAsync("anything.search",
-                        () => anything.VectorSearchAsync(
-                            GetString(message, "workspace"),
-                            GetString(message, "query"),
-                            CancellationToken.None));
+                    await SearchAnythingAsync(message);
                     break;
                 case "anything.upload":
                     await AnythingUploadAsync(message);

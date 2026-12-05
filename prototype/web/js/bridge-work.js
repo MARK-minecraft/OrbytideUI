@@ -95,7 +95,7 @@ function handleWorkEvent(type, payload) {
       if (pendingAnythingUpload && payload.file?.id === pendingAnythingUpload.id) {
         const target = pendingAnythingUpload;
         pendingAnythingUpload = null;
-        post('anything.upload', { path: payload.file.path, workspace: target.workspace });
+        post('anything.upload', { path: payload.file.path, workspace: target.workspace, requestId: newRequestId() });
       }
       const file = payload.file || {};
       const index = pendingAttachments.findIndex(item => item.id === file.id);

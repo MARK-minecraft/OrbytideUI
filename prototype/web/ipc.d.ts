@@ -69,7 +69,6 @@ export type HostEvent =
 
 /** Every command the page may post to the host. */
 export type HostCommand =
-  | "anything.key"
   | "anything.search"
   | "anything.start"
   | "anything.state"
@@ -143,10 +142,10 @@ export interface HostPayloads {
   "agent.round": { maxRounds?: unknown; round?: unknown; };
   "agent.tool": { args?: unknown; name?: unknown; ok?: unknown; output?: unknown; requestId?: unknown; };
   "anything.notice": { message?: unknown; ok?: unknown; };
-  "anything.search": { json?: unknown; };
-  "anything.state": { attempts?: unknown; collectorHealthy?: unknown; collectorPort?: unknown; hasKey?: unknown; logDirectory?: unknown; message?: unknown; port?: unknown; ready?: unknown; running?: unknown; serverHealthy?: unknown; serverPort?: unknown; state?: unknown; url?: unknown; };
-  "anything.uploaded": { json?: unknown; message?: unknown; ok?: unknown; };
-  "anything.workspaces": { json?: unknown; };
+  "anything.search": { error?: unknown; items?: unknown; itemsCount?: unknown; ok?: unknown; requestId?: unknown; };
+  "anything.state": { attempts?: unknown; collectorHealthy?: unknown; collectorPort?: unknown; hasKey?: unknown; logDirectory?: unknown; message?: unknown; ready?: unknown; running?: unknown; serverHealthy?: unknown; serverPort?: unknown; state?: unknown; };
+  "anything.uploaded": { documents?: unknown; error?: unknown; message?: unknown; ok?: unknown; requestId?: unknown; };
+  "anything.workspaces": { error?: unknown; items?: unknown; itemsCount?: unknown; ok?: unknown; requestId?: unknown; };
   "app.error": { message?: unknown; path?: unknown; };
   "attachment.added": { file?: unknown; };
   "attachment.error": { message?: unknown; };
@@ -206,13 +205,12 @@ export interface HostPayloads {
 
 /** Payload keys per command, excluding `type` itself. */
 export interface CommandPayloads {
-  "anything.key": { key?: unknown; };
-  "anything.search": { workspace?: unknown; query?: unknown; };
+  "anything.search": { workspace?: unknown; query?: unknown; requestId?: unknown; };
   "anything.start": Record<string, unknown>;
   "anything.state": Record<string, unknown>;
   "anything.stop": Record<string, unknown>;
-  "anything.upload": { workspace?: unknown; path?: unknown; };
-  "anything.workspaces": Record<string, unknown>;
+  "anything.upload": { workspace?: unknown; path?: unknown; requestId?: unknown; };
+  "anything.workspaces": { requestId?: unknown; };
   "app.openLicenses": Record<string, unknown>;
   "app.openLogs": Record<string, unknown>;
   "attachment.begin": { id?: unknown; name?: unknown; mime?: unknown; };

@@ -54,14 +54,8 @@ internal sealed class AnythingManager : IDisposable
         PrototypeLog.Write("Ignoring manual API key: the host manages the knowledge key itself.");
     }
 
-    public async Task<string> ListWorkspacesAsync(CancellationToken cancellationToken)
-        => await engine.ListWorkspacesAsync(cancellationToken);
-
-    public async Task<string> VectorSearchAsync(string slug, string query, CancellationToken cancellationToken)
-        => await engine.VectorSearchAsync(slug, query, cancellationToken);
-
-    public async Task<string> UploadAsync(string filePath, string workspace, CancellationToken cancellationToken)
-        => await engine.UploadAsync(filePath, workspace, cancellationToken);
+    /// <summary>The single typed client, shared with the engine's own HttpClient.</summary>
+    public AnythingClient Client => engine.Client;
 
     public void Dispose() => engine.Dispose();
 }

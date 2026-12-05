@@ -687,6 +687,8 @@ internal sealed class AnythingEngine : IDisposable
         disposed = true;
         startCts?.Cancel();
         StopChildren();
+        client?.Dispose();
+        client = null;
         serverJob.Dispose();
         collectorJob.Dispose();
         bootstrapJob.Dispose();
@@ -898,40 +900,19 @@ internal sealed class AnythingEngine : IDisposable
 
     // ---- API helpers --------------------------------------------------------
 
-    private HttpClient CreateClient()
-    {
-        var handler = new HttpClientHandler { UseProxy = false, Proxy = null };
-        var client = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(60) };
-        if (!string.IsNullOrEmpty(ApiKey)) client.DefaultRequestHeaders.Add("Authorization", $"Bearer {ApiKey}");
-        return client;
-    }
+    private AnythingClient? client;
 
-    public async Task<string> ListWorkspacesAsync(CancellationToken cancellationToken)
+    /// <summary>
+    /// The single typed client for the running engine. It shares one <see cref="HttpClient"/> for
+    /// the engine's lifetime (never one per call) and reads the API key lazily, so it stays
+    /// correct across a key rotation. Created on first use, after the server is up.
+    /// </summary>
+    public AnythingClient Client
     {
-        using var client = CreateClient();
-        var response = await client.GetAsync($"{ServerBaseUrl}/workspaces", cancellationToken);
-        return await response.Content.ReadAsStringAsync(cancellationToken);
-    }
-
-    public async Task<string> VectorSearchAsync(string slug, string query, CancellationToken cancellationToken)
-    {
-        using var client = CreateClient();
-        var body = JsonSerializer.Serialize(new { query, topN = 4 });
-        using var content = new StringContent(body, Encoding.UTF8, "application/json");
-        var response = await client.PostAsync(
-            $"{ServerBaseUrl}/workspace/{Uri.EscapeDataString(slug)}/vector-search", content, cancellationToken);
-        return await response.Content.ReadAsStringAsync(cancellationToken);
-    }
-
-    public async Task<string> UploadAsync(string filePath, string workspace, CancellationToken cancellationToken)
-    {
-        using var client = CreateClient();
-        using var form = new MultipartFormDataContent();
-        await using var stream = File.OpenRead(filePath);
-        using var fileContent = new StreamContent(stream);
-        form.Add(fileContent, "file", Path.GetFileName(filePath));
-        if (!string.IsNullOrWhiteSpace(workspace)) form.Add(new StringContent(workspace), "addToWorkspaces");
-        var response = await client.PostAsync($"{ServerBaseUrl}/document/upload", form, cancellationToken);
-        return await response.Content.ReadAsStringAsync(cancellationToken);
+        get
+        {
+            client ??= new AnythingClient(ServerBaseUrl, () => ApiKey);
+            return client;
+        }
     }
 }

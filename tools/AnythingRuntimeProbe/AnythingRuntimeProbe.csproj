@@ -11,6 +11,8 @@
     <Compile Include="..\..\prototype\AnythingRuntime.cs" Link="AnythingRuntime.cs" />
     <Compile Include="..\..\prototype\AnythingEngine.cs" Link="AnythingEngine.cs" />
     <Compile Include="..\..\prototype\AnythingManager.cs" Link="AnythingManager.cs" />
+    <Compile Include="..\..\prototype\AnythingClient.cs" Link="AnythingClient.cs" />
+    <Compile Include="..\..\prototype\SseDecoder.cs" Link="SseDecoder.cs" />
     <Compile Include="..\..\prototype\ChildProcesses.cs" Link="ChildProcesses.cs" />
     <Compile Include="..\..\prototype\ProcessJob.cs" Link="ProcessJob.cs" />
   </ItemGroup>

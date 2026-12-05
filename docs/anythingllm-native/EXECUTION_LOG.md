@@ -251,3 +251,79 @@ tools/run-tests.ps1
 1. `anything.open`/`uiUrl` 已在 IPC 契约删除；前端仍可能在别处引用旧字段，04 做类型化客户端时统一清理。
 2. `AnythingEngine` 的 `ListWorkspacesAsync`/`VectorSearchAsync`/`UploadAsync` 是内部辅助，04 要收编为带 DTO 的正式客户端（当前仍返回原始 JSON 字符串）。
 3. `ANYTHING_API_KEY_BOOTSTRAP` 备用通道需要 04/09 确认上游消费点，否则删掉以免误导。
+
+---
+
+## 04 类型化 AnythingLLM 客户端、SSE 基础与严格 IPC 契约
+
+日期：2026-12-05
+基线提交：`57532f5`（03 双进程托管）
+
+### 改动
+
+| 文件 | 类型 | 内容 |
+|---|---|---|
+| `prototype/AnythingClient.cs` | 新增 | 集中式类型化客户端：复用单个 `HttpClient`（可选注入 `HttpMessageHandler` 供测试）、懒读 API Key、统一错误模型 `ApiError`/`AnythingApiException`、状态码区分（400/401/403/404/409/422/429/500）、错误脱敏（不含 Authorization/文档全文） |
+| `prototype/AnythingClient.cs`（DTO） | 新增 | `Workspace`、`CitationSource`、`VectorSearchResult`、`DocumentItem`、`UploadResult`、`WorkspaceCreateResult`、`EmbeddingResult`、`Pagination`、`ApiError`、`HealthResult`，字段可空性与上游一致，`[JsonExtensionData]` 兜底未知字段 |
+| `prototype/SseDecoder.cs` | 新增 | 增量 SSE 解码器：逐字节 `Feed`、跨 TCP 读的 `data:` 多行拼接、`event:`/`id:`/`retry:`/注释、CRLF/LF/CR、`[DONE]`、`Flush()` 断流收尾 |
+| `prototype/AnythingEngine.cs` | 修改 | 暴露 `Client` 属性（单一共享客户端）；移除原始 `ListWorkspacesAsync`/`VectorSearchAsync`/`UploadAsync`（返回 string）；`Dispose` 释放客户端 |
+| `prototype/AnythingManager.cs` | 修改 | 门面暴露 `Client`，移除三个返回 string 的方法 |
+| `prototype/AnythingBridge.cs` | 重写 | `anything.workspaces`/`anything.search`/`anything.uploaded` 改为强类型 `items`/`itemsCount`/`ok`/`error`/`requestId`，不再带 `json`；新增 `WorkspacePayload`/`SourcePayload`/`DocumentPayload` 投影 |
+| `prototype/Ipc/Contracts.cs` | 修改 | 删 `anything.key`；`anything.search`/`anything.workspaces`/`anything.uploaded` 字段改为 typed；`anything.state` 删 `url`/`port`；ToHost 命令加 `requestId` |
+| `prototype/IpcRouter.cs` | 修改 | 删 `anything.key` case；三个 anything 命令走新 typed handler 并传 `requestId` |
+| `prototype/web/js/knowledge.js` | 修改 | 发 `requestId`；新增 `newRequestId()` |
+| `prototype/web/js/panels/messages.js` | 修改 | 消费 `items`/`documents`/`error`，不再读 `json` |
+| `prototype/web/js/bridge-work.js` | 修改 | 上传回执带 `requestId` |
+| `tools/AnythingClientProbe/` | 新增 | SSE 逐字节/多行/CRLF/注释/[DONE]/断流/JSON 解析；DTO 形状；统一错误模型；stub `HttpMessageHandler` 驱动的 typed client（list/auth/error/upload success=false） |
+| `tools/AnythingRuntimeProbe/AnythingRuntimeProbe.csproj` | 修改 | 引用 `AnythingClient.cs`/`SseDecoder.cs` |
+| `tools/IpcProbe/Program.cs` | 修改 | 新增禁则断言：无 `anything.open`/`anything.key`、无 `anything.*` 带 `json` 字段、`anything.state` 无 `url`/`port`、页面源码无 `anything.open|key`/`uiUrl`/`OpenAnythingUi` |
+| `tools/run-tests.ps1` | 修改 | 测试矩阵加入 `AnythingClientProbe` |
+
+### 真实命令与结果
+
+```
+dotnet build prototype/NativeAssistantPrototype.csproj -c Release
+  0 个警告 0 个错误
+
+tools/AnythingClientProbe（dotnet run）
+  [1]  SSE 基础解码        3 PASS
+  [2]  SSE 逐字节喂入      3 PASS（每个字节喂入，data 多行拼接正确）
+  [3]  SSE CRLF/注释/[DONE] 2 PASS
+  [4]  SSE 断流 Flush      2 PASS
+  [5]  SSE JSON 解析       1 PASS
+  [6-9] DTO 形状/错误模型  12 PASS（status 8 种可区分、success=false 不误判）
+  [10-12] stub 驱动 typed client 8 PASS（list/auth header/path/401→异常/upload success=false）
+  合计 31 PASS
+
+tools/IpcProbe
+  32 PASS（新增 4 条禁则：无 anything.open/key、无 anything.* json 字段、
+  anything.state 无 url/port、页面无网页入口）
+
+tools/run-tests.ps1
+  IpcGen 0/0 | IpcProbe 32 | AgentTools 65 | SessionProbe 48 | LogProbe 22
+  ProxyProbe 4 | WebProbe 88 | AnythingRuntimeProbe 41 | AnythingClientProbe 31
+  331 checks passed in 19.8s
+```
+
+### 本阶段解决的实际问题
+
+1. **原始 JSON 字符串承载正式结果**：`anything.workspaces`/`anything.search`/`anything.uploaded` 原来把上游响应原样当 `json` 字符串打到前端。改为强类型 `items`/`documents` 数组 + `ok`/`error`/`requestId`，前端不再猜测或 `JSON.parse`。
+2. **每次调用 new HttpClient**：`AnythingEngine` 原来三个方法各自 `CreateClient()` 新建无约束 HttpClient。收敛为单一共享 `AnythingClient`（引擎生命周期内一个 `HttpClient`），注入 `HttpMessageHandler` 便于 stub 契约测试。
+3. **手工 API Key 路径**：`anything.key` IPC 命令与 `SetApiKey` 写入路径删除（`SetApiKey` 保留为 no-op 门面 seam），前端不再有 Key 输入框。
+4. **网页入口残留**：`anything.open`/`uiUrl`/`port` 从契约与前端彻底移除；`AnythingBridge` 不再 `Process.Start` 或拼接 Anything URL。
+5. **SSE 不假流式**：新增逐字节增量解码器，正确处理跨 TCP 分片的 `data:` 行与 `[DONE]` 收尾，不做 ReadAsString 后重放。
+6. **错误模型可区分**：`AnythingApiException` 携带 status/endpoint/requestId/脱敏 message，400/401/403/404/409/422/429/500 分别可辨，不暴露 Authorization 或文档正文。
+
+### 未验证项（不得视为通过）
+
+- 未验证 `stream-chat`/Agent SSE 的真实流式链路（08/11 阶段接线后才用）；SSE 解码器本身已用逐字节契约测试覆盖。
+- 未验证 Agent WebSocket 协议适配（本编号只要求基础，11 阶段完成 Agent UI）。
+- 未验证 `DELETE`/`PATCH` 类端点（本阶段只封 GET/POST 常用路径，05/06 阶段补 CRUD）。
+- 未做 GUI 人工验证（knowledge 面板新 typed 结果渲染）。
+- `agent-prompts/` 仍未跟踪，本提交未纳入。
+
+### 下一阶段（05）注意事项
+
+1. 用 `AnythingClient` 的 `CreateWorkspaceAsync`/`GetWorkspaceAsync` 实现原生知识空间 CRUD，不再新增裸 HTTP。
+2. `DocumentItem`/`UploadResult` 的 `success=false` 语义在 06 文档库阶段与 `update-embeddings` 联动。
+3. `AnythingClient` 目前只覆盖 workspace/search/upload/health，05-08 按需扩展（documents、folders、update-embeddings、threads）。

@@ -237,14 +237,14 @@ function handlePanelEvent(type, payload) {
       break;
     case 'anything.notice': showToast(payload.message || '知识库服务通知'); break;
     case 'anything.workspaces':
-      if (payload.ok) kbOutput(payload.json); else showToast(payload.message || '读取工作区失败');
+      if (payload.ok) kbOutput(payload.items || []); else showToast(payload.error?.message || '读取工作区失败');
       break;
     case 'anything.search':
-      if (payload.ok) kbOutput(payload.json); else showToast(payload.message || '检索失败');
+      if (payload.ok) kbOutput(payload.items || []); else showToast(payload.error?.message || '检索失败');
       break;
     case 'anything.uploaded':
       showToast(payload.message || '上传完成');
-      if (payload.json) kbOutput(payload.json);
+      if (payload.documents && payload.documents.length) kbOutput(payload.documents);
       break;
     default:
 return false;

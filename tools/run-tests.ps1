@@ -38,6 +38,7 @@ $steps = @(
     @{ Name = 'ProxyProbe'; Kind = 'dotnet'; Dir = 'ProxyProbe';   Args = @('run', '--nologo', '-v', 'q') }
     @{ Name = 'WebProbe'; Kind = 'node';   Dir = 'WebProbe';       Args = @('probe.mjs') }
     @{ Name = 'AnythingRuntimeProbe'; Kind = 'dotnet'; Dir = 'AnythingRuntimeProbe'; Args = @('run', '--nologo', '-v', 'q') }
+    @{ Name = 'AnythingClientProbe'; Kind = 'dotnet'; Dir = 'AnythingClientProbe'; Args = @('run', '--nologo', '-v', 'q') }
 )
 
 if ($Only) {

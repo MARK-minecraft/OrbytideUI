@@ -20,6 +20,19 @@
 
 结论：运行时不再暴露 0.0.0.0、不再托管空首页、不再要求用户手工粘 Key；首次需要知识能力时自动 Ready。
 
+## 04 交付状态（2026-12-05）
+
+类型化通信底座已落地（`AnythingClient` + DTO + SSE 解码器），原始 JSON 字符串与网页入口彻底移除：
+
+| 项 | 实测结果 | 状态 |
+|---|---|---|
+| 类型化客户端 | `AnythingClient` 复用单个 HttpClient、懒读 Key、统一错误模型、stub 契约测试 | 已落地 |
+| 强类型 DTO | `Workspace`/`CitationSource`/`VectorSearchResult`/`UploadResult`/`ApiError` 等，字段可空性与上游一致 | 已落地 |
+| SSE 增量解码 | 逐字节分片、多行 data、CRLF、[DONE]、断流 Flush 均通过契约测试 | 已落地 |
+| 前端载荷去 JSON | `anything.workspaces/search/uploaded` 改为 `items`/`itemsCount`/`ok`/`error`/`requestId` | 已落地 |
+| 网页通路移除 | `anything.open`/`uiUrl`/`port`/`OpenAnythingUi`/手工 Key 全部删除，IpcProbe 禁则回归 | 已落地 |
+| 错误可区分 | 400/401/403/404/409/422/429/500 分别可辨，success=false 不误判 | 已落地 |
+
 ## 02 交付状态（2026-12-05）
 
 内置引擎已落 `desktop/services/anythingllm/`（server 560 + collector 67 文件，源码树 SHA-256 记录在 `UPSTREAM.json`），三个补丁已应用并通过 `tools/smoke-headless.ps1` 实测：
@@ -55,7 +68,7 @@
 | 能力 | 上游证据 | 现状 | 决策 | 阶段 |
 |---|---|---|---|---|
 | 工作区创建 | `POST /api/v1/workspace/new` | 无 | 直接 | 05 |
-| 工作区列表 | `GET /api/v1/workspaces` | 有（原样 JSON 打到面板） | 适配：DTO 化 | 05 |
+| 工作区列表 | `GET /api/v1/workspaces` | 有（类型化 `Workspace[]`） | 适配：DTO 化（04 完成类型化，05 做 UI CRUD） | 04/05 |
 | 工作区详情 | `GET /api/v1/workspace/:slug` | 无 | 直接 | 05 |
 | 工作区改名/设置（温度、阈值、topN、系统提示、chatProvider/Model） | `POST /api/v1/workspace/:slug/update` | 无 | 直接 | 05/09 |
 | 固定工作区 | `POST /api/v1/workspace/:slug/update-pin` | 无 | 直接 | 05 |
@@ -96,7 +109,7 @@
 | 向量库选择 | 10 个 provider（`base.js` 不算），默认 lancedb | 无 | 直接：桌面只暴露 lancedb + 可选 pgvector | 07 |
 | 分块参数 | `TextSplitter`（chunk size/overlap） | 无 | 适配：写入 env 后需重启 | 07 |
 | 向量计数校验 | `GET /api/v1/system/vector-count` | 无 | 直接（每次嵌入后断言增长） | 07 |
-| 单工作区检索 | `POST /api/v1/workspace/:slug/vector-search` | 有（`topN=4` 写死，原始 JSON） | 适配：`topN` 来自工作区设置，返回 `Citation[]` | 07/08 |
+| 单工作区检索 | `POST /api/v1/workspace/:slug/vector-search` | 有（类型化 `VectorSearchResult`/`CitationSource[]`，topN 参数化） | 适配：返回 `Citation[]`（04 完成 DTO，08 接线到聊天引用） | 04/08 |
 | 跨工作区检索 | `POST /api/workspace/search` | 无 | 适配（内部端点，需 session 或改公共路径） | 08 |
 | 文档重排（rerank） | 仅 `aibitat/utils/toolReranker.js`（工具选择，非文档） | 无 | 暂缺：不自建；靠相似度阈值 + topN 控制 | 08 |
 | 相似度阈值 | 工作区设置 `similarityThreshold` | 无 | 直接 | 08 |

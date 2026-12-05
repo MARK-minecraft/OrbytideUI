@@ -39,12 +39,15 @@ function kbOutput(text) {
   box.style.display = 'block';
   box.textContent = typeof text === 'string' ? text : JSON.stringify(text, null, 2);
 }
+function newRequestId() {
+  return `kb-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+}
 function kbAction(action) {
   const val = id => $(id)?.value?.trim() || '';
   switch (action) {
     case 'start': post('anything.start'); break;
     case 'stop': post('anything.stop'); break;
-    case 'workspaces': post('anything.workspaces'); break;
+    case 'workspaces': post('anything.workspaces', { requestId: newRequestId() }); break;
     case 'pick': $('#kbFile')?.click(); break;
     case 'upload': {
       const file = $('#kbFile')?.files?.[0];
@@ -71,7 +74,7 @@ function kbAction(action) {
     case 'search': {
       const query = val('#kbQuery');
       if (!query) { showToast('请输入检索问题'); return; }
-      post('anything.search', { workspace: val('#kbWorkspace'), query });
+      post('anything.search', { workspace: val('#kbWorkspace'), query, requestId: newRequestId() });
       break;
     }
   }

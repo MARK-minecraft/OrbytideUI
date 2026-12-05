@@ -88,6 +88,24 @@ internal static class Program
         Check("same name may exist in both directions",
             IpcContract.IsKnown("conversation.new", IpcDirection.ToWeb)
             && IpcContract.IsKnown("conversation.new", IpcDirection.ToHost));
+
+        // 04: the web-entry and manual-key paths are gone, and no Anything result travels as a
+        // raw JSON string.
+        var forbiddenNames = new[] { "anything.open", "anything.key" };
+        var stillPresent = all.Where(m => forbiddenNames.Contains(m.Name)).Select(m => m.Name).ToArray();
+        Check("anything.open and anything.key are removed", stillPresent.Length == 0, string.Join(", ", stillPresent));
+
+        var anythingJsonFields = all
+            .Where(m => m.Name.StartsWith("anything.", StringComparison.Ordinal) && m.Direction == IpcDirection.ToWeb)
+            .Where(m => m.Fields.Contains("json", StringComparer.Ordinal))
+            .Select(m => m.Name).ToArray();
+        Check("no anything.* event carries a raw json string field", anythingJsonFields.Length == 0, string.Join(", ", anythingJsonFields));
+
+        var anythingStateUrl = IpcContract.Find("anything.state", IpcDirection.ToWeb);
+        Check("anything.state no longer carries url/port",
+            anythingStateUrl is not null
+            && !anythingStateUrl.Fields.Contains("url", StringComparer.Ordinal)
+            && !anythingStateUrl.Fields.Contains("port", StringComparer.Ordinal));
     }
 
     // ---------------------------------------------------------------- host → web
@@ -154,6 +172,14 @@ internal static class Program
             html.Contains("script-src 'self';", StringComparison.Ordinal)
             && !html.Contains("script-src 'self' 'unsafe-inline'", StringComparison.Ordinal)
             && !html.Contains("unsafe-eval", StringComparison.Ordinal));
+
+        // 04: the page must no longer reference the Anything web entry or manual key.
+        var jsFiles2 = Directory.GetFiles(Path.Combine(web, "js"), "*.js", SearchOption.AllDirectories);
+        var webEntryRefs = jsFiles2
+            .Where(f => f.Contains("ipc.generated", StringComparison.Ordinal) == false)
+            .Where(f => Regex.IsMatch(File.ReadAllText(f), "anything\\.(open|key)\\b|uiUrl|OpenAnythingUi"))
+            .ToArray();
+        Check("page has no Anything web entry or manual-key path", webEntryRefs.Length == 0, string.Join(", ", webEntryRefs));
     }
 
     // ---------------------------------------------------------------- payload keys

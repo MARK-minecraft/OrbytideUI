@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>AnythingClientProbe</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="..\..\prototype\AnythingClient.cs" Link="AnythingClient.cs" />
+    <Compile Include="..\..\prototype\SseDecoder.cs" Link="SseDecoder.cs" />
+  </ItemGroup>
+</Project>

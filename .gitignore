@@ -48,3 +48,7 @@ services/anythingllm/**/.env.*
 *.tmp
 Thumbs.db
 desktop.ini
+
+# --------------------------------------------------------------- workbuddy memory
+# Assistant working memory and scratch, not product source.
+.workbuddy/

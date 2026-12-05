@@ -217,15 +217,20 @@ GET  /accepts                 支持的类型探测
 7. **内部端点的 302**：未登录访问 `/api/*` 会重定向到登录页，HTTP 客户端默认跟随会拿到 HTML，必须在客户端禁用自动重定向并把 3xx 当作"未认证"。
 8. **env-dump 泄露面**：返回含路径与密钥占位，永不进页面/日志明文。
 
-## 6. OrbytideUI 当前已封装（3 条）
+## 6. OrbytideUI 当前已封装（类型化）
 
-> 注：03 起 `AnythingManager` 是 `AnythingEngine` 的薄门面；下列方法已收编进 `AnythingEngine`，仍返回原始 JSON 字符串，04 阶段才 DTO 化。
+> 04 起，AnythingLLM 调用统一走 `AnythingClient`（`prototype/AnythingClient.cs`），返回强类型 DTO，不再以 JSON 字符串承载结果。`AnythingEngine.Client` 是唯一出口，复用单一 HttpClient、懒读 API Key、统一错误模型 `ApiError`。
 
-| 方法 | 路径 | 封装处 | 问题 |
+| 方法 | 路径 | 返回 DTO | 说明 |
 |---|---|---|---|
-| GET | `/workspaces` | `AnythingEngine.ListWorkspacesAsync` | 原始 JSON 直接送前端 |
-| POST | `/workspace/:slug/vector-search` | `AnythingEngine.VectorSearchAsync` | topN 写死 4，无引用映射 |
-| POST | `/document/upload` | `AnythingEngine.UploadAsync` | 不读 `success`，不触发嵌入 |
+| `Client.ListWorkspacesAsync` | `GET /v1/workspaces` | `IReadOnlyList<Workspace>` | 强类型，`items` 直接送前端 |
+| `Client.GetWorkspaceAsync` | `GET /v1/workspace/:slug` | `Workspace?` | 05 阶段接线 CRUD |
+| `Client.CreateWorkspaceAsync` | `POST /v1/workspace/new` | `WorkspaceCreateResult` | 05 阶段接线 |
+| `Client.VectorSearchAsync` | `POST /v1/workspace/:slug/vector-search` | `VectorSearchResult`（`CitationSource[]`） | topN 参数化，引用映射到 `CitationSource` |
+| `Client.UploadAsync` | `POST /v1/document/upload` | `UploadResult` | 读 `success`/`message`/`documents`，不再只看 200 |
+| `Client.HealthAsync` | `GET /api/ping` | `HealthResult?` | 健康探针 |
+
+错误模型：`AnythingApiException`（status / endpoint / requestId / 脱敏 message），400/401/403/404/409/422/429/500 分别可辨；不暴露 Authorization 或文档正文。
 
 ## 7. 补丁清单（上游文件改动登记）
 
