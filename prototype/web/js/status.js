@@ -14,6 +14,8 @@ function fmtBytes(value) {
 const fmtRate = value => `${fmtBytes(value)}/s`;
 
 function drawSpark() {
+  const downPath = $('#spDown'), upPath = $('#spUp');
+  if (!downPath || !upPath) return;
   const width = 208, height = 30;
   const peak = Math.max(2048, ...netSamples.down, ...netSamples.up);
   const project = list => list.map((value, index) => {
@@ -31,9 +33,8 @@ function drawSpark() {
 function setProxyAvailable(available) {
   const ok = available !== false;
   state.proxyAvailable = ok;
-  const panel = $('#netPanel');
-  if (panel) panel.hidden = !ok;
-  document.querySelectorAll('[data-nav="proxy"]').forEach(item => { item.hidden = !ok; });
+  // 代理已降级到「高级 → 实验性」：侧栏不再有网络仪表，主界面只保留与 AI 有关的信息。
+  document.querySelectorAll('[data-nav="proxy"]').forEach(item => { item.hidden = !ok || !state.developerMode; });
 }
 
 function updateNetState(status) {
@@ -49,24 +50,14 @@ function updateNetState(status) {
   setProxyAvailable(true);
   const wasRunning = netRunning;
   netRunning = !!status.running;
-  const panel = $('#netPanel');
-  if (panel) panel.classList.toggle('on', netRunning);
-  const dot = $('#netDot');
-  if (dot) dot.className = 'dot ' + (netRunning ? 'ok' : (status.installed ? (status.lastError ? 'bad' : 'offline') : 'warn'));
-  const label = $('#netState');
-  if (label) label.textContent = netRunning ? `运行中 · ${status.mixedPort}` : (status.installed ? '未启动' : '缺少内核');
-  if (panel) {
-    panel.title = netRunning
-      ? `代理运行中：127.0.0.1:${status.mixedPort}（点击配置）`
-      : '代理网络状态（点击配置）';
-  }
   if (wasRunning && !netRunning) {
     // 代理停止后把曲线清零，避免旧速度一直挂着。
     netSamples.down.fill(0);
     netSamples.up.fill(0);
     drawSpark();
-    $('#netDown').textContent = '↓ 0 B/s';
-    $('#netUp').textContent = '↑ 0 B/s';
+    const down = $('#netDown'), up = $('#netUp');
+    if (down) down.textContent = '↓ 0 B/s';
+    if (up) up.textContent = '↑ 0 B/s';
   }
 }
 
@@ -76,12 +67,12 @@ function netTick(payload) {
   netSamples.up.push(Math.max(0, Number(payload.up) || 0));
   netSamples.up.shift();
   drawSpark();
-  $('#netDown').textContent = `↓ ${fmtRate(payload.down)}`;
-  $('#netUp').textContent = `↑ ${fmtRate(payload.up)}`;
+  const down = $('#netDown'), up = $('#netUp');
+  if (down) down.textContent = `↓ ${fmtRate(payload.down)}`;
+  if (up) up.textContent = `↑ ${fmtRate(payload.up)}`;
   netTotals.up = payload.upTotal || 0;
   netTotals.down = payload.downTotal || 0;
   const traffic = $('#proxyTraffic');
   if (traffic) traffic.textContent = `累计 ↓ ${fmtBytes(netTotals.down)} · ↑ ${fmtBytes(netTotals.up)} · ${payload.connections || 0} 个连接`;
 }
-$('#netPanel').addEventListener('click', () => openSettings('proxy'));
-$('#netPanel').addEventListener('keydown', event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); openSettings('proxy'); } });
+// 流量只在代理页内部显示（#proxyTraffic），主界面不再有恒为 0 的仪表。

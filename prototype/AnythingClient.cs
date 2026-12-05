@@ -572,8 +572,20 @@ internal sealed class AnythingClient : IDisposable
     // ---- search -------------------------------------------------------------
 
     public async Task<AnythingDtos.VectorSearchResult> VectorSearchAsync(string slug, string query, int topN, CancellationToken cancellationToken)
+        => await VectorSearchAsync(slug, query, topN, 0, cancellationToken);
+
+    /// <summary>
+    /// <paramref name="scoreThreshold"/> is the upstream similarity floor (0..1). Zero means
+    /// "use the workspace's own setting", which is what the document-library search does; the
+    /// chat pipeline passes an explicit value because its answer quality depends on it.
+    /// </summary>
+    public async Task<AnythingDtos.VectorSearchResult> VectorSearchAsync(
+        string slug, string query, int topN, double scoreThreshold, CancellationToken cancellationToken)
     {
-        using var content = JsonContent(new { query, topN });
+        object payload = scoreThreshold > 0
+            ? new { query, topN, scoreThreshold }
+            : new { query, topN };
+        using var content = JsonContent(payload);
         var result = await SendAsync<VectorSearchEnvelope>(HttpMethod.Post, $"/workspace/{Uri.EscapeDataString(slug)}/vector-search", content, cancellationToken);
 
         var sources = (result.Results ?? []).Select(ToCitation).ToList();

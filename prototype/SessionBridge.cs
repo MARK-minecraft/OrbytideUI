@@ -63,6 +63,7 @@ public sealed partial class MainWindow
         activeConversationId = Guid.NewGuid().ToString("N");
         activeConversationTitle = string.Empty;
         turns.Clear();
+        conversationCitations.Clear();
         SwitchWorkspace(activeConversationId, "新对话");
         sessionInputTokens = 0;
         sessionOutputTokens = 0;
@@ -106,6 +107,8 @@ public sealed partial class MainWindow
 
         turns.Clear();
         turns.AddRange(saved.Turns);
+        conversationCitations.Clear();
+        conversationCitations.AddRange(saved.Citations);
         sessionInputTokens = saved.InputTokens;
         sessionOutputTokens = saved.OutputTokens;
         sessionCachedTokens = saved.CachedTokens;
@@ -122,7 +125,16 @@ public sealed partial class MainWindow
             connectionName = connection?.Name ?? saved.ConnectionName,
             maxInputTokens = TokenBudget.ContextFor(activeModel?.MaxInputTokens ?? 0, out var openEstimated),
             budgetEstimated = openEstimated,
-            turns = saved.Turns.Select(turn => new { role = turn.Role, content = turn.Content }),
+            turns = saved.Turns.Select((turn, index) => new
+            {
+                role = turn.Role,
+                content = turn.Content,
+                citations = conversationCitations
+                    .Where(set => set.TurnIndex == index)
+                    .SelectMany(set => set.Sources)
+                    .Select(source => (object)source.Payload())
+                    .ToArray()
+            }),
             totals = new
             {
                 inputTokens = saved.InputTokens,
@@ -165,6 +177,7 @@ public sealed partial class MainWindow
             activeConversationId = null;
             activeConversationTitle = string.Empty;
             turns.Clear();
+            conversationCitations.Clear();
             sessionInputTokens = 0;
             sessionOutputTokens = 0;
             sessionCachedTokens = 0;
@@ -338,6 +351,7 @@ public sealed partial class MainWindow
             ConnectionName = connection.Name,
             Model = settings.SelectedModelId,
             Turns = [.. turns],
+            Citations = [.. conversationCitations],
             UpdatedAt = DateTimeOffset.UtcNow,
             InputTokens = sessionInputTokens,
             OutputTokens = sessionOutputTokens,

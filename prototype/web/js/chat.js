@@ -8,6 +8,67 @@ const MODE_PLACEHOLDERS = {
 };
 let searchRequested = false;   // 一次性搜索：与模式无关，任意模式都能点
 function currentMode() { return state.mode === 'agent' ? 'agent' : 'chat'; }
+
+/* ---------- 知识库（RAG）开关 ----------
+   默认关闭：普通聊天绝不被偷偷发去检索。三种取值：
+   off   —— 不检索；
+   chat  —— 先检索，把片段作为参考，模型仍可自由回答；
+   query —— 只依据检索结果回答，没有可靠来源就明确拒答。 */
+const RAG_LABELS = { off: '关', chat: '参考', query: '仅资料' };
+const RAG_HINTS = {
+  off: '普通对话：不检索知识库',
+  chat: '先用知识库补充资料，模型可结合常识回答',
+  query: '只依据知识库回答；没有可靠来源时明确拒答'
+};
+function ragMode() {
+  const mode = state.ragMode === 'chat' || state.ragMode === 'query' ? state.ragMode : 'off';
+  // 没有可用空间时，「参考/仅资料」没有意义：显式退回关闭，避免发一个必然失败的请求。
+  return mode !== 'off' && !(state.kbWorkspaces || []).length ? 'off' : mode;
+}
+function ragWorkspaceSlug() {
+  const saved = state.ragWorkspace || '';
+  const list = state.kbWorkspaces || [];
+  if (saved && list.some(item => item.slug === saved)) return saved;
+  return list[0]?.slug || '';
+}
+function renderRagControl() {
+  const button = $('#ragBtn');
+  const select = $('#ragWorkspace');
+  if (!button) return;
+  const mode = ragMode();
+  button.textContent = `知识库：${RAG_LABELS[mode]}`;
+  button.classList.toggle('on', mode !== 'off');
+  button.title = `${RAG_HINTS[mode]}（点击切换）`;
+  if (!select) return;
+  const list = state.kbWorkspaces || [];
+  select.hidden = mode === 'off' || list.length === 0;
+  if (!select.hidden) {
+    const current = ragWorkspaceSlug();
+    select.replaceChildren(...list.map(item => {
+      const option = document.createElement('option');
+      option.value = item.slug;
+      option.textContent = item.name || item.slug;
+      option.selected = item.slug === current;
+      return option;
+    }));
+  }
+}
+function setRagMode(mode, announce = true) {
+  const next = mode === 'chat' || mode === 'query' ? mode : 'off';
+  if (next !== 'off' && !(state.kbWorkspaces || []).length) {
+    showToast('还没有知识空间：先在知识库面板创建并导入文档');
+    return;
+  }
+  state.ragMode = next;
+  try { localStorage.setItem('orbytide.ragMode', next); } catch { /* 隐私模式忽略 */ }
+  renderRagControl();
+  if (announce) showToast(RAG_HINTS[next]);
+}
+function cycleRagMode() {
+  const order = ['off', 'chat', 'query'];
+  const index = order.indexOf(ragMode());
+  setRagMode(order[(index + 1) % order.length]);
+}
 function effectiveMode() { return searchRequested ? 'search' : currentMode(); }
 function setSearch(on, announce = true) {
   searchRequested = !!on;

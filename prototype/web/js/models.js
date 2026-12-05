@@ -22,7 +22,31 @@ function renderTopModel() {
   activeMaxInput = m ? m.maxInputTokens : 0;
   budgetEstimated = !(m && m.maxInputTokens > 0);
   renderContextChip();
+  renderStartGuide();
 }
+
+/**
+ * 首次使用没有模型时，空聊天框是最差的引导：
+ * 新用户不知道要先点左下角「设置 → 模型」填 Key。这里把三步写出来。
+ * 「我自己来」只对本次会话生效，不改配置——用户不想被教程挡住。
+ */
+let startGuideDismissed = false;
+function needsModelSetup() {
+  const providers = state.providers || [];
+  if (!providers.length) return true;
+  return !providers.some(p => p.isLocal ? (state.local && state.local.connected) : p.hasKey);
+}
+function renderStartGuide() {
+  const guide = document.getElementById('startGuide');
+  if (!guide) return;
+  guide.hidden = !(app.dataset.state === 'empty' && needsModelSetup() && !startGuideDismissed);
+}
+document.getElementById('startGuideOpen')?.addEventListener('click', () => openSettings('models'));
+document.getElementById('startGuideSkip')?.addEventListener('click', () => {
+  startGuideDismissed = true;
+  renderStartGuide();
+});
+
 function fillModelList(container, query) {
   const q = (query || '').trim().toLowerCase();
   container.replaceChildren();

@@ -8,6 +8,8 @@ function openSettings(page = 'models') {
   $('#settingsScrim').hidden = false;
   switchPage(page);
   post('settings.open');
+  // The resource folder is shown on the general page; ask once when the dialog opens.
+  post('settings.resources');
 }
 function closeSettings() { $('#settingsScrim').hidden = true; editingId = null; draft = null; }
 function switchPage(page) {
@@ -124,13 +126,21 @@ function syncDraft() {
 function renderAllModels() {
   const body = $('#allModels tbody');
   body.replaceChildren();
+  // 上下文与价格只有同步过元数据才存在。同步前显示这两列，只会得到两个「—」，
+  // 看起来像功能坏了；先藏起来，同步后再出现。
+  const hasMeta = !!(state.catalog && state.catalog.count);
+  document.querySelectorAll('#allModels thead th').forEach((th, index) => {
+    if (index === 1 || index === 3) th.hidden = !hasMeta;
+  });
+  const columns = hasMeta ? 4 : 2;
+  const isMeta = hasMeta;
   const query = ($('#modelSearch').value || '').trim().toLowerCase();
   let count = 0;
   for (const p of state.providers) {
     if (!filterMatches(p, query)) continue;
     const group = document.createElement('tr');
     group.className = 'grp';
-    group.innerHTML = `<td colspan="4">${esc(p.name)} <span class="tag" style="margin-left:6px">${p.isLocal ? '本地' : esc(p.vendor)}</span></td>`;
+    group.innerHTML = `<td colspan="${columns}">${esc(p.name)} <span class="tag" style="margin-left:6px">${p.isLocal ? '本地' : esc(p.vendor)}</span></td>`;
     body.append(group);
     for (const m of p.models) {
       if (query && !(m.id + ' ' + (m.name || '') + ' ' + p.name).toLowerCase().includes(query)) continue;
@@ -139,12 +149,14 @@ function renderAllModels() {
       const features = [m.toolCalling ? '工具' : '', m.vision ? '视觉' : ''].filter(Boolean)
         .map(f => `<span class="tag">${f}</span>`).join(' ');
       const cost = p.isLocal ? '<span style="color:var(--fg3)">本机</span>' : `${fmtPrice(m.inputPricePerMTok)} / ${fmtPrice(m.outputPricePerMTok)}`;
-      tr.innerHTML = `<td>${esc(m.name || m.id)}</td><td class="num">${fmtCtx(m.maxInputTokens)}</td><td><div class="ft">${features}</div></td><td class="num">${cost}</td>`;
+      tr.innerHTML = isMeta
+        ? `<td>${esc(m.name || m.id)}</td><td class="num">${fmtCtx(m.maxInputTokens)}</td><td><div class="ft">${features}</div></td><td class="num">${cost}</td>`
+        : `<td>${esc(m.name || m.id)}</td><td><div class="ft">${features}</div></td>`;
       body.append(tr);
     }
   }
   $('#allModelsCount').textContent = count ? `${count} 个模型` : '';
-  if (!count) body.innerHTML = '<tr><td colspan="4" class="empty-history">没有可显示的模型。</td></tr>';
+  if (!count) body.innerHTML = `<tr><td colspan="${columns}" class="empty-history">没有可显示的模型。</td></tr>`;
 }
 function renderCatalogFoot() {
   const c = state.catalog || {};
@@ -174,6 +186,21 @@ function renderGeneral() {
         ? `<div style="margin-top:8px">${state.approvedTools.map(name => `<div style="display:flex;gap:8px;align-items:center;margin-top:5px"><code style="font:11px var(--mono)">${esc(name)}</code><button class="btn tiny" data-action="revokeTool" data-id="${esc(name)}">撤销</button></div>`).join('')}</div>`
         : '<div class="hintline" style="margin-top:6px">还没有永久授权。确认卡里点「总是允许」的工具会出现在这里。</div>'}
     </div>
+    <div class="sect-title"><b>资源目录</b></div>
+    <div class="field" id="resourceBox"><div class="hintline">正在读取…</div></div>
+    <div class="sect-title"><b>开发者模式</b></div>
+    <div class="field">
+      <div class="hintline" style="line-height:1.75">显示速率、token 计数、模型地址、检索相关度与前置词正文。默认关闭——这些是验收证据，不是界面。</div>
+      <div style="margin-top:10px;display:flex;gap:8px;align-items:center">
+        <button class="btn" data-action="developer" data-enabled="${state.developerMode ? '0' : '1'}">${state.developerMode ? '关闭开发者模式' : '开启开发者模式'}</button>
+        <span class="hintline">当前：${state.developerMode ? '开启' : '关闭'}</span>
+      </div>
+    </div>
+    <div class="sect-title"><b>高级 / 实验性</b></div>
+    <div class="field">
+      <div class="hintline" style="line-height:1.75">代理内核（sing-box）属于实验性功能：它接管系统网络，涉及第三方内核与地区网络环境，出问题时本程序无法修复。日常请直接用系统代理或 <code>HTTP_PROXY</code>，本程序会自动跟随。<br>代理页默认不显示，开启开发者模式后才会出现在设置导航里。</div>
+      <div style="margin-top:10px"><button class="btn" data-action="openProxy">打开实验性代理设置</button></div>
+    </div>
     <div class="sect-title"><b>数据位置</b></div>
     <div class="field"><div class="hintline">根目录：${esc(state.dataRoot || '%LocalAppData%\\OrbytideUI')}<br>会话目录：sessions\\<时间>\\ —— 内含 chat.json（对话记录）与 workspace\\（该对话的 Agent 工作区）<br>知识库：knowledge<br>加密历史库：history（SQLite + AES-GCM）<br>设置与密钥：chat-settings.json（AES-GCM + DPAPI）<br>崩溃日志：crash<br>迁移时整个根目录拷走即可</div></div>
     <div class="sect-title"><b>开源许可</b></div>
@@ -184,6 +211,38 @@ function renderGeneral() {
     <div class="sect-title"><b>运行诊断</b></div>
     <div class="field" id="diagBox"></div>`;
   renderDiagnostics();
+  renderResources();
+}
+
+function fmtSize(bytes) {
+  const value = Number(bytes) || 0;
+  if (value < 1024) return value + ' B';
+  if (value < 1048576) return (value / 1024).toFixed(0) + ' KB';
+  if (value < 1073741824) return (value / 1048576).toFixed(1) + ' MB';
+  return (value / 1073741824).toFixed(2) + ' GB';
+}
+
+/* 一个地方放两样大文件：IDE 包与嵌入模型。做一个测试环境时，
+   把这里指到已经准备好的目录，就不用每次重新下载。 */
+function renderResources() {
+  const box = $('#resourceBox');
+  if (!box) return;
+  const info = state.resources;
+  if (!info) { box.innerHTML = '<div class="hintline">正在读取…</div>'; return; }
+  box.innerHTML = `
+    <div class="hintline" style="line-height:1.8">
+      当前目录（${esc(info.origin || '默认')}）：<code>${esc(info.root || '')}</code><br>
+      IDE 包 ${fmtSize(info.ideBytes)} · 嵌入模型 ${fmtSize(info.modelBytes)}${info.writable ? '' : ' · <b style="color:#f5a524">不可写</b>'}
+    </div>
+    <div style="display:flex;gap:8px;margin-top:10px">
+      <input class="input" id="resourceInput" style="flex:1" placeholder="留空使用默认目录" value="${esc(info.root || '')}" spellcheck="false">
+      <button class="btn" data-action="resourcesSave">保存</button>
+    </div>
+    <div style="display:flex;gap:8px;margin-top:8px">
+      <button class="btn tiny" data-action="resourcesOpen">打开目录</button>
+      <button class="btn tiny" data-action="resourcesReset">恢复默认</button>
+      <span class="hintline">默认：${esc(info.defaultRoot || '')}</span>
+    </div>`;
 }
 
 /* ---------- 诊断与崩溃提示 ---------- */
@@ -301,6 +360,17 @@ document.addEventListener('click', event => {
       case 'addModel': syncDraft(); draft.models.push({ id: '', name: '', url: '', toolCalling: false, vision: false, maxInputTokens: 0, maxOutputTokens: 0, inputPricePerMTok: 0, outputPricePerMTok: 0 }); renderSettings(); return;
       case 'delModel': syncDraft(); draft.models.splice(Number(action.dataset.index), 1); renderSettings(); return;
       case 'theme': setTheme(action.dataset.theme); renderGeneral(); return;
+      case 'developer':
+        post('settings.developer', { enabled: action.dataset.enabled === '1' });
+        return;
+      case 'openProxy': switchPage('proxy'); return;
+      case 'resourcesSave': {
+        const input = $('#resourceInput');
+        post('settings.resources', { root: input ? input.value.trim() : '' });
+        return;
+      }
+      case 'resourcesOpen': post('settings.resources.open'); return;
+      case 'resourcesReset': post('settings.resources', { root: '' }); return;
       case 'catalog': post('catalog.sync'); return;
       case 'revokeTool': post('tool.revoke', { name: id }); return;
       case 'diag': post('diagnostics.run'); return;
@@ -319,7 +389,8 @@ $('#provList').addEventListener('change', () => { if (editingId) syncDraft(); })
 $('#modelSearch').addEventListener('input', () => { renderProviders(); renderAllModels(); });
 
 function buildPresetMenu() {
-  const presets = ['DeepSeek', '极客智坊', '火山', '智谱'];
+  // 只列用户真正会买的通用服务；开发时自用的中转站不进产品界面。
+  const presets = ['DeepSeek', '火山', '智谱'];
   const existing = new Set(state.providers.map(p => p.name.toLowerCase()));
   const options = presets.filter(name => !existing.has(name.toLowerCase()));
   return options;

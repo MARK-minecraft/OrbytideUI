@@ -16,7 +16,20 @@ internal sealed class FeatureFlags
     public bool LegacyContext { get; set; }
     public bool PermissionConfirm { get; set; } = true;
 
+    /// <summary>
+    /// Shows the numbers that prove the machine works — token rates, token counts, model host,
+    /// retrieval scores, the injection preview. Off by default: a normal user asked for an
+    /// answer, not for the instrumentation that produced it.
+    /// </summary>
+    public bool DeveloperMode { get; set; }
+
     private static FeatureFlags current = new();
+
+    /// <summary>Applies a live edit without a restart (the settings page writes immediately).</summary>
+    public static void Apply(FeatureFlags flags)
+    {
+        current = flags;
+    }
 
     public static FeatureFlags Current => current;
 

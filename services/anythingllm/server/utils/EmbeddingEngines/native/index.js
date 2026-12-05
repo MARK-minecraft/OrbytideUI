@@ -40,11 +40,16 @@ class NativeEmbedder {
     this.className = "NativeEmbedder";
     this.model = this.getEmbeddingModel();
     this.modelInfo = this.getEmbedderInfo();
-    this.cacheDir = path.resolve(
-      process.env.STORAGE_DIR
-        ? path.resolve(process.env.STORAGE_DIR, `models`)
-        : path.resolve(__dirname, `../../../storage/models`)
-    );
+    // orbytide patch P-010 - the model cache is owned by the host, not by STORAGE_DIR.
+    // A desktop install must be able to reuse one downloaded model across data roots (and
+    // across automated test runs), which STORAGE_DIR/models cannot express.
+    this.cacheDir = process.env.EMBEDDING_MODEL_DIR
+      ? path.resolve(process.env.EMBEDDING_MODEL_DIR)
+      : path.resolve(
+          process.env.STORAGE_DIR
+            ? path.resolve(process.env.STORAGE_DIR, `models`)
+            : path.resolve(__dirname, `../../../storage/models`)
+        );
     this.modelPath = path.resolve(this.cacheDir, ...this.model.split("/"));
     this.modelDownloaded = fs.existsSync(this.modelPath);
 

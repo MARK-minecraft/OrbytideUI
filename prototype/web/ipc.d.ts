@@ -35,6 +35,7 @@ export type HostEvent =
   | "chat.delta"
   | "chat.done"
   | "chat.error"
+  | "chat.retrieval"
   | "chat.retry.denied"
   | "chat.started"
   | "chat.thinking"
@@ -68,6 +69,7 @@ export type HostEvent =
   | "proxy.state"
   | "proxy.state.changed"
   | "settings.error"
+  | "settings.resources"
   | "settings.saved"
   | "settings.state"
   | "tool.confirm"
@@ -157,8 +159,11 @@ export type HostCommand =
   | "proxy.toggle"
   | "ready"
   | "settings.delete"
+  | "settings.developer"
   | "settings.open"
   | "settings.preset"
+  | "settings.resources"
+  | "settings.resources.open"
   | "settings.save"
   | "tool.decision"
   | "tool.revoke"
@@ -201,8 +206,9 @@ export interface HostPayloads {
   "catalog.syncing": { source?: unknown; };
   "chat.cancelled": { requestId?: unknown; };
   "chat.delta": { content?: unknown; requestId?: unknown; };
-  "chat.done": { chars?: unknown; okCalls?: unknown; rounds?: unknown; toolCalls?: unknown; };
+  "chat.done": { chars?: unknown; okCalls?: unknown; requestId?: unknown; rounds?: unknown; toolCalls?: unknown; };
   "chat.error": { message?: unknown; requestId?: unknown; };
+  "chat.retrieval": { count?: unknown; message?: unknown; query?: unknown; requestId?: unknown; sources?: unknown; state?: unknown; workspace?: unknown; };
   "chat.retry.denied": { message?: unknown; requestId?: unknown; };
   "chat.started": { attachments?: unknown; budgetEstimated?: unknown; connectionName?: unknown; conversationId?: unknown; maxInputTokens?: unknown; model?: unknown; text?: unknown; title?: unknown; };
   "chat.thinking": { content?: unknown; requestId?: unknown; };
@@ -236,8 +242,9 @@ export interface HostPayloads {
   "proxy.state": { added?: unknown; available?: unknown; config?: unknown; delays?: unknown; message?: unknown; skipped?: unknown; status?: unknown; };
   "proxy.state.changed": { available?: unknown; clashPort?: unknown; downTotal?: unknown; elevated?: unknown; installed?: unknown; lastError?: unknown; mixedPort?: unknown; mode?: unknown; pid?: unknown; restarts?: unknown; running?: unknown; selectedTag?: unknown; upTotal?: unknown; version?: unknown; };
   "settings.error": { message?: unknown; };
+  "settings.resources": { defaultRoot?: unknown; error?: unknown; ideBytes?: unknown; modelBytes?: unknown; ok?: unknown; origin?: unknown; requestId?: unknown; root?: unknown; writable?: unknown; };
   "settings.saved": { editId?: unknown; message?: unknown; };
-  "settings.state": { approvedTools?: unknown; catalog?: unknown; local?: unknown; permissionConfirm?: unknown; providers?: unknown; selectedConnectionId?: unknown; selectedModelId?: unknown; };
+  "settings.state": { approvedTools?: unknown; catalog?: unknown; developerMode?: unknown; local?: unknown; permissionConfirm?: unknown; providers?: unknown; selectedConnectionId?: unknown; selectedModelId?: unknown; };
   "tool.confirm": { args?: unknown; detail?: unknown; name?: unknown; title?: unknown; };
   "tool.confirm.closed": { decision?: unknown; id?: unknown; };
   "vault.error": { message?: unknown; };
@@ -290,7 +297,7 @@ export interface CommandPayloads {
   "chat.compact": { requestId?: unknown; };
   "chat.regenerate": { requestId?: unknown; mode?: unknown; };
   "chat.retry": { requestId?: unknown; mode?: unknown; };
-  "chat.send": { text?: unknown; requestId?: unknown; mode?: unknown; attachmentIds?: unknown; };
+  "chat.send": { attachmentIds?: unknown; mode?: unknown; rag?: unknown; requestId?: unknown; text?: unknown; workspace?: unknown; };
   "client.error": { message?: unknown; };
   "conversation.archive": { id?: unknown; archived?: unknown; };
   "conversation.delete": { id?: unknown; };
@@ -326,8 +333,11 @@ export interface CommandPayloads {
   "proxy.toggle": { enabled?: unknown; };
   "ready": Record<string, unknown>;
   "settings.delete": { id?: unknown; };
+  "settings.developer": { enabled?: unknown; };
   "settings.open": Record<string, unknown>;
   "settings.preset": { name?: unknown; };
+  "settings.resources": { requestId?: unknown; root?: unknown; };
+  "settings.resources.open": { requestId?: unknown; };
   "settings.save": { provider?: unknown; };
   "tool.decision": { id?: unknown; decision?: unknown; };
   "tool.revoke": { name?: unknown; };

@@ -19,6 +19,8 @@
     <Compile Include="..\..\prototype\DocumentIndex.cs" Link="DocumentIndex.cs" />
     <Compile Include="..\..\prototype\DocumentPreview.cs" Link="DocumentPreview.cs" />
     <Compile Include="..\..\prototype\ConcurrencyGate.cs" Link="ConcurrencyGate.cs" />
+    <!-- The RAG prompt builder: what the model is allowed to see and in what shape. -->
+    <Compile Include="..\..\prototype\Rag.cs" Link="Rag.cs" />
   </ItemGroup>
   <!-- PrototypeLog is a thin wrapper over LogCenter, which needs the whole app; the probe
        only needs the messages, so it provides its own (ProbeLogShim.cs). -->

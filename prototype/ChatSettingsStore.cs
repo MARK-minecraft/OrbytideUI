@@ -505,6 +505,7 @@ internal sealed class ChatSettingsStore
     {
         var settings = new ChatSettings
         {
+            Features = serialized.Features ?? new FeatureFlags(),
             SelectedConnectionId = string.IsNullOrWhiteSpace(serialized.SelectedConnectionId)
                 ? "ollama"
                 : serialized.SelectedConnectionId,
@@ -690,6 +691,9 @@ internal sealed class ChatSettingsStore
         var serialized = new PersistedChatSettings
         {
             SchemaVersion = SettingsSchemaVersion,
+            // Without this the 'features' node was dropped on every save, so a flag could be
+            // turned off, survive until the next provider edit, and silently come back on.
+            Features = settings.Features,
             SelectedConnectionId = settings.SelectedConnectionId,
             SelectedModelId = settings.SelectedModelId,
             Connections = settings.Connections.Select(connection => new PersistedConnection
@@ -1097,6 +1101,7 @@ internal sealed class ChatSettingsStore
     private sealed class PersistedChatSettings
     {
         public int? SchemaVersion { get; set; }
+        public FeatureFlags? Features { get; set; }
         public string? SelectedConnectionId { get; set; }
         public string? SelectedModelId { get; set; }
         public string? ProtectedDataKey { get; set; }

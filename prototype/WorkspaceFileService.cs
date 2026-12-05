@@ -614,7 +614,75 @@ internal sealed class WorkspaceFileService
         {
             throw new InvalidOperationException("路径超出工作区范围，操作已拒绝。");
         }
+
+        // "在桌面写一个 readme.md" arrives as "桌面/readme.md", not as an absolute path. Treated
+        // as workspace-relative it silently created <workspace>/桌面/readme.md, the user looked
+        // at the desktop, saw nothing, and reported "写不进桌面". A shell-folder name is only
+        // honoured when the workspace has no real folder of that name, so a project that
+        // legitimately contains a 桌面 directory keeps working.
+        var shell = ResolveShellAlias(request);
+        if (shell is not null && !WorkspaceHasFolder(request))
+        {
+            return shell;
+        }
+
         return combined;
+    }
+
+    /// <summary>
+    /// True when the workspace really owns a folder with the alias' first segment. Checked on
+    /// the folder, not on the full path: <c>桌面/readme.md</c> never exists as a directory, so
+    /// asking about the file would hijack a project that legitimately has a 桌面 folder.
+    /// </summary>
+    private bool WorkspaceHasFolder(string relative)
+    {
+        var separator = relative.IndexOfAny([Path.DirectorySeparatorChar, '/']);
+        var head = separator < 0 ? relative : relative[..separator];
+        if (string.IsNullOrWhiteSpace(head)) return false;
+        return Directory.Exists(Path.Combine(Root, head.Trim()));
+    }
+
+    /// <summary>
+    /// Maps the folder names people actually type onto the Windows known folders. Both the
+    /// localized names (桌面/文档/下载) and the English ones are accepted because models emit
+    /// either depending on the language of the conversation.
+    /// </summary>
+    private string? ResolveShellAlias(string relative)
+    {
+        var separator = relative.IndexOfAny([Path.DirectorySeparatorChar, '/']);
+        var head = separator < 0 ? relative : relative[..separator];
+        var rest = separator < 0 ? string.Empty : relative[(separator + 1)..];
+        head = head.Trim().TrimEnd(':').Trim();
+        if (head.Length == 0) return null;
+
+        var key = head.ToLowerInvariant();
+        string? known = key switch
+        {
+            "桌面" or "desktop" => Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),
+            "文档" or "我的文档" or "documents" or "mydocuments" => Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
+            "下载" or "下载文件夹" or "downloads" => Path.Combine(HomeRoot, "Downloads"),
+            "图片" or "pictures" => Environment.GetFolderPath(Environment.SpecialFolder.MyPictures),
+            "音乐" or "music" => Environment.GetFolderPath(Environment.SpecialFolder.MyMusic),
+            "视频" or "videos" => Environment.GetFolderPath(Environment.SpecialFolder.MyVideos),
+            "主目录" or "用户目录" or "home" => HomeRoot,
+            _ => null
+        };
+
+        if (string.IsNullOrWhiteSpace(known)) return null;
+        var target = string.IsNullOrWhiteSpace(rest)
+            ? Path.GetFullPath(known)
+            : Path.GetFullPath(Path.Combine(known, rest.Replace('/', Path.DirectorySeparatorChar)));
+        // Never widen the permission model through an alias: a linked Desktop that points at a
+        // denied place still has to pass the same check as an absolute path.
+        if (!IsInsideHome(target) && !IsInsideRootPath(target)) return null;
+        return target;
+    }
+
+    private bool IsInsideRootPath(string absolute)
+    {
+        var root = Root.TrimEnd(Path.DirectorySeparatorChar);
+        return absolute.Equals(root, StringComparison.OrdinalIgnoreCase)
+               || absolute.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
     }
 
     private static string HomeRoot { get; } =
@@ -708,7 +776,9 @@ internal sealed class WorkspaceFileService
     private static string Describe(Exception exception) => exception switch
     {
         UnauthorizedAccessException or SecurityException =>
-            "【错误：宿主无权写入该位置。改在工作区内创建文件，然后告诉用户需要手动移动】\n" +
+            "【错误：当前进程没有写入该位置的权限。常见原因有两个：该目录受安全软件保护（如受控文件夹访问），"
+            + "或程序是从自动化/服务环境启动的，继承了受限令牌。下一步：请用户从资源管理器手动启动程序后重试，"
+            + "或先写到工作区再让用户自己移动。不要反复换路径重试。】\n" +
             $"原始信息：{exception.Message}",
 
         DirectoryNotFoundException =>
@@ -818,7 +888,10 @@ internal sealed class WorkspaceFileService
         }
         Directory.CreateDirectory(Path.GetDirectoryName(full)!);
         File.WriteAllText(full, content ?? string.Empty, new UTF8Encoding(false));
-        return new AgentToolResult(true, $"已新建 {relative}（{content?.Length ?? 0} 字符）。");
+        // Report the real location when the file did not land in the workspace: "已新建
+        // 桌面/x.md" is exactly the ambiguity that made a successful write look like a failure.
+        var shown = IsInsideRootPath(full) ? relative : full;
+        return new AgentToolResult(true, $"已新建 {shown}（{content?.Length ?? 0} 字符）。");
     }
 
     private static int ParseLimit(string raw) =>

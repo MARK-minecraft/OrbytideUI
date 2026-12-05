@@ -26,6 +26,13 @@ crash/
 # Headless probes create GUID-named roots under their own folder. Cleanup is best effort;
 # ignore the leftovers so a failed run never dirties the worktree.
 tools/**/probe-*/
+# AgentToolsProbe runs from the repo root (its cwd is the workspace under test).
+/probe-*/
+
+# ------------------------------------------------------------ agent handoff area
+# Prompts handed to a sub-agent and the code it drops back. These are working notes;
+# the merged result lands in prototype/ and is committed there instead.
+handoff/
 
 # ------------------------------------------------------------------ npm debris
 node_modules/
@@ -52,3 +59,7 @@ desktop.ini
 # --------------------------------------------------------------- workbuddy memory
 # Assistant working memory and scratch, not product source.
 .workbuddy/
+
+# --------------------------------------------------------------- shared downloads
+# The code-server bundle and the embedding model are downloaded artefacts, not source.
+/resources/

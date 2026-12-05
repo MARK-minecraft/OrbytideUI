@@ -49,6 +49,9 @@ const dom = new JSDOM(html, {
     // The shell normally injects this; the page posts 'ready' on load.
     window.chrome = { webview: { postMessage() {}, addEventListener() {} } };
     window.requestAnimationFrame = cb => window.setTimeout(() => cb(Date.now()), 0);
+    // WebView2 always has matchMedia; jsdom does not. The page uses it only to skip the
+    // composer fly-in animation, so a constant "no preference" is enough.
+    window.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} });
   }
 });
 
@@ -338,9 +341,10 @@ console.log('\n[9] optional proxy extension (W3-4)');
 window.handleMessage({
   data: { type: 'proxy.state', payload: { available: false, config: {}, status: { installed: false, running: false } } }
 });
-check('core build hides the network panel', document.querySelector('#netPanel').hidden === true);
+// 主界面不再有恒为 0 的网络仪表：代理降级到「高级 → 实验性」，
+// 流量只在代理页内部显示，导航项默认不出现。
+check('the sidebar has no network meter', document.querySelector('#netPanel') === null);
 check('core build hides the proxy nav item', document.querySelector('[data-nav="proxy"]').hidden === true);
-check('status label says the component is missing', document.querySelector('#netState').textContent.includes('未安装'));
 window.openSettings('proxy');
 check('proxy page cannot be opened in a core build', document.querySelector('#settingsScrim').hidden === true);
 window.switchPage('proxy');
@@ -349,8 +353,12 @@ check('switchPage refuses the proxy pane', document.querySelector('#paneProxy').
 window.handleMessage({
   data: { type: 'proxy.state', payload: { available: true, config: {}, status: { installed: false, running: false } } }
 });
-check('full build restores the network panel', document.querySelector('#netPanel').hidden === false);
-check('full build restores the proxy nav item', document.querySelector('[data-nav="proxy"]').hidden === false);
+check('an available proxy stays out of the nav by default', document.querySelector('[data-nav="proxy"]').hidden === true);
+window.applyDeveloperMode(true);
+check('developer mode reveals the proxy nav', document.querySelector('[data-nav="proxy"]').hidden === false);
+window.openSettings('proxy');
+check('the proxy pane still owns its traffic line', !!document.querySelector('#proxyTraffic'));
+window.applyDeveloperMode(false);
 
 console.log('\n[10] knowledge workspace manager (Order 05)');
 // Drive the AnythingLLM knowledge pane through the real bridge dispatch, the way WebView2 does.
@@ -363,8 +371,11 @@ window.handleMessage({
 });
 window.switchPage('anything');
 check('knowledge pane is visible', !document.querySelector('#paneAnything').classList.contains('hidden'));
-check('not-ready state shows a start action, not a spinner loop', document.querySelector('#kbList').textContent.includes('未启动'));
-check('start button is present', !!document.querySelector('#kbList button'));
+// 空状态必须回答三个问题：这是什么、要等多久、失败了怎么办。
+const kbEmptyText = document.querySelector('#kbList').textContent;
+check('not-ready state explains what the engine does', kbEmptyText.includes('引擎') && kbEmptyText.includes('文档'));
+check('not-ready state says how long the first start takes', kbEmptyText.includes('秒'));
+check('not-ready state offers a retry and the logs', !!document.querySelector('[data-kb-start]') && !!document.querySelector('[data-kb-logs]'));
 
 // --- service ready with an empty list --------------------------------------
 window.handleMessage({
@@ -765,6 +776,89 @@ document.querySelector('[data-kbjob="all"]').dispatchEvent(new window.MouseEvent
 await wait(20);
 check('the all filter shows every job', document.querySelectorAll('#kbJobList .kb-job').length === 2,
   String(document.querySelectorAll('#kbJobList .kb-job').length));
+
+console.log('\n[13] knowledge-grounded answers (Order 08)');
+const ragSent = [];
+window.chrome.webview.postMessage = message => ragSent.push(message);
+window.applyDeveloperMode(false);
+window.showEmpty();
+await wait(20);
+
+check('the knowledge switch defaults to off', document.querySelector('#ragBtn').textContent.includes('关'));
+check('the workspace picker is hidden while off', document.querySelector('#ragWorkspace').hidden === true);
+
+window.handleMessage({
+  data: { type: 'anything.workspaces', payload: { ok: true, items: [{ name: '手册', slug: 'manual', vectorCount: 12 }] } }
+});
+await wait(20);
+window.setRagMode('chat', false);
+check('turning it on paints the mode', document.querySelector('#ragBtn').textContent.includes('参考'));
+check('turning it on reveals the workspace picker', document.querySelector('#ragWorkspace').hidden === false);
+
+// 前面的用例可能留下一个"进行中"的请求；先收尾，否则 submit 会去取消旧流而不是发送。
+window.handleMessage({ data: { type: 'chat.done', payload: { chars: 1 } } });
+await wait(20);
+document.querySelector('#heroInput').value = '部署端口是多少？';
+window.submit(document.querySelector('#heroInput'));
+await wait(20);
+const ragSend = ragSent.filter(item => item.type === 'chat.send').pop();
+check('the send carries the retrieval mode', ragSend?.rag === 'chat', JSON.stringify(ragSend));
+check('the send names the workspace', ragSend?.workspace === 'manual', JSON.stringify(ragSend));
+
+const ragRequest = ragSend ? ragSend.requestId : 'r1';
+window.handleMessage({
+  data: { type: 'chat.started', payload: { requestId: ragRequest, title: '部署', model: 'm', connectionName: 'c', text: '部署端口是多少？', mode: 'chat' } }
+});
+window.handleMessage({
+  data: { type: 'chat.retrieval', payload: { requestId: ragRequest, state: 'found', count: 2, query: '部署端口', workspace: 'manual',
+    sources: [
+      { citationId: 'c1', title: '部署手册', chunkSource: 'custom-documents/a.json', score: 0.81,
+        text: '默认端口是 3000。<img src=x onerror=alert(1)>' },
+      { citationId: 'c2', title: '运行说明', chunkSource: 'custom-documents/b.json', score: 0.64, text: '改端口用 PORT 环境变量。' }
+    ] } }
+});
+await wait(30);
+check('the retrieval state is shown before the answer', document.querySelector('.ragstat')?.textContent.includes('2 段'));
+check('two sources are listed', document.querySelectorAll('.srclist .srcitem').length === 2,
+  String(document.querySelectorAll('.srclist .srcitem').length));
+check('sources are numbered like the answer', document.querySelector('.srclist .srcitem .srcnum')?.textContent === '1');
+check('scores are hidden outside developer mode', document.querySelector('.srclist .srcscore') === null);
+check('excerpt markup is escaped', !document.querySelector('.srclist').innerHTML.includes('<img'),
+  document.querySelector('.srclist').innerHTML);
+
+document.querySelector('.srclist .srcitem').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+await wait(20);
+check('clicking a source opens its original text', !!document.querySelector('#citeScrim'));
+check('the modal names the document', document.querySelector('#citeScrim')?.textContent.includes('部署手册'));
+check('the modal never renders document markup', !document.querySelector('#citeScrim').innerHTML.includes('<img'));
+document.querySelector('#citeScrim [data-cite-close]').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+await wait(20);
+check('the source modal closes', document.querySelector('#citeScrim') === null);
+
+window.applyDeveloperMode(true);
+window.handleMessage({
+  data: { type: 'chat.started', payload: { requestId: 'r2', title: '部署', model: 'm', connectionName: 'c', text: '部署端口是多少？', mode: 'chat' } }
+});
+window.handleMessage({
+  data: { type: 'chat.retrieval', payload: { requestId: 'r2', state: 'found', count: 1, query: '部署端口', workspace: 'manual',
+    sources: [{ citationId: 'c1', title: '部署手册', chunkSource: 'custom-documents/a.json', score: 0.81, text: '默认端口是 3000。' }] } }
+});
+await wait(30);
+check('developer mode shows the relevance score', !!document.querySelector('.srclist .srcscore'));
+window.applyDeveloperMode(false);
+
+// 查询模式且没有来源：由宿主写拒答，模型不参与；界面必须说明原因与下一步。
+window.handleMessage({
+  data: { type: 'chat.started', payload: { requestId: 'r3', title: '部署', model: 'm', connectionName: 'c', text: '部署端口是多少？', mode: 'chat' } }
+});
+window.handleMessage({
+  data: { type: 'chat.retrieval', payload: { requestId: 'r3', state: 'empty', count: 0, query: '部署端口', workspace: 'manual', sources: [], message: '没有找到达到相关度阈值的资料' } }
+});
+await wait(30);
+// 前面几轮的气泡还留在 DOM 里：只看最新的一条，否则会读到上一轮的来源。
+const lastRow = [...document.querySelectorAll('.message.assistant')].pop();
+check('an empty retrieval says so plainly', [...document.querySelectorAll('.ragstat')].pop()?.textContent.includes('没有找到'));
+check('an empty retrieval leaves no source cards', !lastRow?.querySelector('.srclist .srcitem'));
 
 console.log(failures === 0 ? '\nALL PASS' : `\n${failures} FAILED`);
 dom.window.close();

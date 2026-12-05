@@ -60,7 +60,10 @@ internal sealed class IdeServer : IDisposable
     {
         this.dataRoot = dataRoot;
         WorkspaceRoot = workspaceRoot;
-        installRoot = Path.Combine(dataRoot, "ide", "code-server");
+        // The bundle lives in the shared resource root (see ResourceRoot): a test run can point
+        // ORBYTIDE_RESOURCE_ROOT at a prepared folder and skip a 100 MB download entirely.
+        installRoot = ResourceRoot.IdeBundle(dataRoot);
+        ResourceRoot.Adopt(Path.Combine(dataRoot, "ide", "code-server"), installRoot, "the IDE bundle");
         sourceConfigPath = Path.Combine(dataRoot, "ide", "source.json");
         settingsPath = Path.Combine(dataRoot, "ide", "settings.json");
         logPath = Path.Combine(dataRoot, "ide", "ide.log");

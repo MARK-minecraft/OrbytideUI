@@ -129,7 +129,8 @@ function handleWorkEvent(type, payload) {
       lastCallMeta.injected = activeSystemPrompt.length;
       lastCallMeta.mode = payload.mode || lastCallMeta.mode;
       const modeLabel = MODE_LABELS[payload.mode] || payload.mode || 'Agent';
-      if (activeAssistantRow && !activeAssistantRow.querySelector('.promptdrawer')) {
+      // 注入正文只在开发者模式展开：普通用户不需要看到系统提示词。
+      if (state.developerMode && activeAssistantRow && !activeAssistantRow.querySelector('.promptdrawer')) {
         const drawer = document.createElement('details');
         drawer.className = 'think promptdrawer';
         drawer.innerHTML = `<summary><span class="caret">›</span><span class="ttl">已注入 ${esc(modeLabel)} 前置词</span><span class="tmeta">${fmtTok(activeSystemPrompt.length)} 字符 · 已隐藏</span></summary><div class="tb"></div>`;

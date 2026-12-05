@@ -2,6 +2,7 @@
 /* ---------- 会话与消息 ---------- */
 function showChat(animate = false) {
   if (app.dataset.state === 'chat') return;
+  if (typeof renderStartGuide === 'function') renderStartGuide();
   const hero = $('#hero'), composer = $('#heroComposer');
   if (!animate || matchMedia('(prefers-reduced-motion: reduce)').matches) {
     app.dataset.state = 'chat';
@@ -72,11 +73,12 @@ function showEmpty() {
   pendingRegenerate = false;
   setPage('chat');
   trailReset();
+  if (typeof renderStartGuide === 'function') renderStartGuide();
   totals = { inputTokens: 0, outputTokens: 0, cachedTokens: 0, costUsd: 0, requests: 0 };
   stopStreamClock();
   dlHide();
-  $('#speedStatus').textContent = '0.0 tok/s';
-  $('#tokenStatus').textContent = 'Token：未知';
+  setSpeedIdle();
+  $('#tokenStatus').textContent = '';
   renderContextChip();
 }
 function appendMessage(role, text = '', attachments = []) {
@@ -159,7 +161,11 @@ function renderTurns(turns) {
     else {
       const body = appendMessage(turn.role === 'user' ? 'user' : 'assistant',
         turn.role === 'user' ? (turn.content || '') : sanitizeModelText(turn.content || ''));
-      if (turn.role !== 'user') foldLongBody(body.parentElement, true);
+      if (turn.role !== 'user') {
+        foldLongBody(body.parentElement, true);
+        // 重启后仍能看到当时用过哪些资料：来源存在会话里，不依赖知识库现状。
+        if (turn.citations && turn.citations.length) renderSources(body.parentElement, turn.citations);
+      }
     }
   }
   showChat();
@@ -232,9 +238,8 @@ function updateSummary() {
     + ` · ${costText}` + (totals.requests ? ` · ${totals.requests} 轮` : '');
   const meta = [
     lastCallMeta.mode
-      ? `模式 ${MODE_LABELS[lastCallMeta.mode] || lastCallMeta.mode} · ${lastCallMeta.injected
-        ? `注入前置词 ${fmtTok(lastCallMeta.injected)} 字符`
-        : '无前置词注入'}`
+      ? `模式 ${MODE_LABELS[lastCallMeta.mode] || lastCallMeta.mode}`
+        + (state.developerMode && lastCallMeta.injected ? ` · 指令 ${fmtTok(lastCallMeta.injected)} 字符` : '')
       : '',
     lastCallMeta.model ? `模型 ${lastCallMeta.model}` : '',
     lastCallMeta.provider ? `接口 ${lastCallMeta.provider}${lastCallMeta.api ? ` / ${lastCallMeta.api}` : ''}` : '',
@@ -279,28 +284,49 @@ $('#contextChip').addEventListener('click', event => { event.stopPropagation(); 
 document.addEventListener('click', event => { if (!event.target.closest('#usagePop') && !event.target.closest('#contextChip')) $('#usagePop').hidden = true; });
 
 /* ---------- 流式速率与接收状态 ---------- */
+/* 右下角只放「用户此刻能据此改变行为」的信息。
+   首字未出时，用户真正焦虑的是「是不是卡死了」，所以给一个确定的等待时长；
+   出字之后才换成速率。静止时留空——常驻的 0.0 tok/s 只会被读成「坏了」。 */
+let idleStatusTimer = null;
+function setSpeedIdle() {
+  const el = $('#speedStatus');
+  if (!el) return;
+  el.classList.remove('live');
+  el.textContent = '';
+}
 function startStreamClock() {
-  stream = { startedAt: performance.now(), chars: 0, lastChars: 0, lastAt: performance.now(), rate: 0, timer: null };
+  stream = { startedAt: performance.now(), chars: 0, lastChars: 0, lastAt: performance.now(), rate: 0, timer: null, firstCharAt: 0 };
   stopStreamClock();
-  $('#speedStatus').classList.add('live');
-  $('#speedStatus').textContent = '— tok/s';
+  clearTimeout(idleStatusTimer);
+  const el = $('#speedStatus');
+  el.classList.add('live');
+  el.textContent = '思考中…';
   stream.timer = setInterval(() => {
     const now = performance.now();
     const elapsed = (now - stream.startedAt) / 1000;
-    if (!stream.chars) return;
+    if (!stream.chars) {
+      // 首字延迟（TTFT）：8 秒不出字时，用户要知道它在等模型，而不是在发呆。
+      el.textContent = `思考中… ${elapsed.toFixed(1)}s`;
+      return;
+    }
+    if (!stream.firstCharAt) stream.firstCharAt = now;
     const window = Math.max(0.001, (now - stream.lastAt) / 1000);
     const instant = (stream.chars - stream.lastChars) / 2.4 / window;
     stream.rate = stream.rate ? stream.rate * 0.55 + instant * 0.45 : instant;
     stream.lastChars = stream.chars;
     stream.lastAt = now;
-    if (elapsed < 0.2) return;
-    $('#speedStatus').textContent = `${stream.rate.toFixed(1)} tok/s`;
-  }, 500);
+    if (now - stream.firstCharAt < 600) return;
+    el.textContent = `${stream.rate.toFixed(1)} tok/s`;
+  }, 300);
 }
 function stopStreamClock() {
   if (stream.timer) clearInterval(stream.timer);
   stream.timer = null;
-  $('#speedStatus').classList.remove('live');
+  const el = $('#speedStatus');
+  if (el) el.classList.remove('live');
+  // 结束 3 秒后淡出，不把最后一个数字钉在那里。
+  clearTimeout(idleStatusTimer);
+  idleStatusTimer = window.setTimeout(setSpeedIdle, 3000);
 }
 
 let dlTimer = null;

@@ -3,7 +3,13 @@
 let proxyDraft = null;
 let pendingNodeId = null;
 
-const proxyConfig = () => (state.proxy ? state.proxy.config : null);
+// 配置可能只有一部分字段（首次启动、旧配置、探针注入的最小载荷）。
+// 缺 nodes 时按空列表处理，否则整个代理页会抛 TypeError 白屏。
+const proxyConfig = () => {
+  const config = state.proxy ? state.proxy.config : null;
+  if (!config) return null;
+  return { ...config, nodes: Array.isArray(config.nodes) ? config.nodes : [] };
+};
 const proxyStatus = () => (state.proxy ? state.proxy.status : null);
 const proxyRunning = () => !!(proxyStatus() && proxyStatus().running);
 

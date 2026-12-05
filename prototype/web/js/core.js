@@ -4,7 +4,28 @@ const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
 const app = $('#app');
 const bridge = window.chrome && window.chrome.webview;
 
-const state = { providers: [], selectedConnectionId: '', selectedModelId: '', local: {}, catalog: {}, proxy: null, delays: {}, proxyLog: '', workspace: { root: '', files: [] }, ide: null, mode: 'chat', page: 'chat', vault: 'setup', dataRoot: '', permissionConfirm: true, approvedTools: [], proxyAvailable: true };
+const state = { providers: [], selectedConnectionId: '', selectedModelId: '', local: {}, catalog: {}, proxy: null, delays: {}, proxyLog: '', workspace: { root: '', files: [] }, ide: null, mode: 'chat', page: 'chat', ragMode: 'off', ragWorkspace: '', vault: 'setup', dataRoot: '', permissionConfirm: true, approvedTools: [], proxyAvailable: true };
+
+/* 开发者模式：只显示宿主本来就在算的数字（速率、token、模型地址、相关度、注入内容）。
+   默认关闭——用户要的是答案，不是产出答案的仪表盘。 */
+function applyDeveloperMode(on) {
+  state.developerMode = !!on;
+  document.body.dataset.developer = on ? '1' : '0';
+  // 代理是实验性能力：默认不进导航，只有开发者模式才出现。
+  document.querySelectorAll('[data-nav="proxy"]').forEach(item => {
+    item.hidden = state.proxyAvailable === false || !on;
+  });
+  if (!$('#settingsScrim') || !$('#settingsScrim').hidden) {
+    if (typeof renderSettings === 'function') renderSettings();
+  }
+  if (!on) {
+    const token = document.getElementById('tokenStatus');
+    if (token) token.textContent = '';
+    const save = document.getElementById('saveStatus');
+    if (save) save.textContent = '';
+  }
+}
+
 let activeMaxInput = 0;
 let budgetEstimated = false;
 let costPriced = true;

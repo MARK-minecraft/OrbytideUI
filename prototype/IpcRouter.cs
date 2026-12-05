@@ -105,8 +105,19 @@ public sealed partial class MainWindow
                 case "settings.delete":
                     DeleteProvider(GetString(message, "id"));
                     break;
+                case "settings.developer":
+                    SetDeveloperMode(message.TryGetProperty("enabled", out var flag)
+                        && flag.ValueKind == JsonValueKind.True);
+                    break;
                 case "settings.preset":
                     AddPreset(GetString(message, "name"));
+                    break;
+                case "settings.resources":
+                    if (!message.TryGetProperty("root", out _)) SendResourceState();
+                    else SaveResourceRoot(GetString(message, "root"));
+                    break;
+                case "settings.resources.open":
+                    OpenResourceRoot();
                     break;
                 case "catalog.sync":
                     await SyncCatalogAsync();
@@ -297,7 +308,10 @@ public sealed partial class MainWindow
                         GetString(message, "text"),
                         GetString(message, "requestId"),
                         GetStringArray(message, "attachmentIds"),
-                        NormalizeMode(GetString(message, "mode")));
+                        NormalizeMode(GetString(message, "mode")),
+                        regenerating: false,
+                        RagPrompt.ParseMode(GetString(message, "rag")),
+                        GetString(message, "workspace"));
                     break;
                 case "chat.regenerate":
                     await RegenerateAsync(GetString(message, "requestId"), NormalizeMode(GetString(message, "mode")));

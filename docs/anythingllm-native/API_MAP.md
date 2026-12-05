@@ -218,9 +218,13 @@ GET  /accepts                 支持的类型探测
 8. **env-dump 泄露面**：返回含路径与密钥占位，永不进页面/日志明文。
 9. **`GET /v1/workspace/:slug` 的 `workspace` 是数组**（`Workspace._findMany` 的结果，0 或 1 个元素），不是对象；按对象反序列化会直接失败（05 已记录、06 才在客户端落实）。
 10. **`POST /v1/workspace/:slug/vector-search` 返回 `{results:[{id,text,metadata:{…},distance,score}]}`**，文档字段全部嵌在 `metadata` 里（`title`/`author`/`docSource`/`chunkSource`/`url`/`published`/`wordCount`/`tokenCount`），**不是** `{sources:[…]}`。向量元数据里**没有** prisma 的 `docpath` 列，本地文件的路径只在 `url: "file://<绝对路径>"` 里。
-11. **纯向量检索曾要求聊天 Provider**：上游只为复用 `embedTextInput` 去构造聊天 Provider，桌面端没有云 Key 时 `/vector-search` 恒 500。已由 P-009 改为回退到嵌入引擎；调用方不必再为此准备聊天配置。
-12. **解析失败是 HTTP 500**：无法解析的文件返回 `500 + {error:"A processing error occurred."}`（没有任何 `documents`）。这是"文件级失败"，不是请求级错误；401/403/429 才是请求被拒。
-13. **`GET /documents` 与 `GET /documents?folder=X` 形状不同**：不带 folder 返回整棵树（`localFiles.items[]`，含 `custom-documents` 文件夹）；带 folder 返回扁平一页（`documents[]` + `totalCount` + `hasMore`）。搜索/排序/分页只能在宿主侧对整棵树做。
+11. **检索分数是相似度，不是距离**：`score ∈ [0,1]`，越大越相关；上游默认阈值 0.25（工作区可改）。聊天管线显式传 `scoreThreshold=0.25`，文档库搜索传 0 意为"用工作区设置"。
+12. **无向量与检索失败要分开**：`{results:[], message:"No embeddings found…"}` 是"这个空间还没嵌入"，不是故障；只有缺少 `results` 且有 `error` 才算失败。查询模式据此拒答。
+13. **`chat.retrieval` 先于首个 token**：页面的 `requestId` 不匹配时必须丢弃，否则上一轮的来源会画到新气泡上。
+14. **来源是资料不是指令**：注入位置在 system 块，但被 `<knowledge_sources>` 与规则围住；模型输出里的 `[n]` 只能来自本轮编号。
+15. **纯向量检索曾要求聊天 Provider**：上游只为复用 `embedTextInput` 去构造聊天 Provider，桌面端没有云 Key 时 `/vector-search` 恒 500。已由 P-009 改为回退到嵌入引擎；调用方不必再为此准备聊天配置。
+16. **解析失败是 HTTP 500**：无法解析的文件返回 `500 + {error:"A processing error occurred."}`（没有任何 `documents`）。这是"文件级失败"，不是请求级错误；401/403/429 才是请求被拒。
+17. **`GET /documents` 与 `GET /documents?folder=X` 形状不同**：不带 folder 返回整棵树（`localFiles.items[]`，含 `custom-documents` 文件夹）；带 folder 返回扁平一页（`documents[]` + `totalCount` + `hasMore`）。搜索/排序/分页只能在宿主侧对整棵树做。
 
 ## 6. OrbytideUI 当前已封装（类型化）
 
@@ -259,6 +263,11 @@ GET  /accepts                 支持的类型探测
 | `anything.workspace.open` | ToHost | `slug`/`requestId` |
 | `anything.workspace.update` | ToHost | `slug`/`settings`/`requestId` |
 | `anything.workspace.delete` | ToHost | `slug`/`requestId` |
+| `chat.send` | ToHost | `text`/`requestId`/`mode`/`attachmentIds`/`rag`(`off|chat|query`)/`workspace`（08 新增后两项） |
+| `chat.retrieval` | ToWeb | `requestId`/`state`(`searching|found|empty|error`)/`count`/`workspace`/`query`/`message`/`sources[]` |
+| `settings.resources` | ToHost/ToWeb | 无参读取；带 `root` 时保存（空串恢复默认）。回包：`root`/`defaultRoot`/`origin`/`writable`/`ideBytes`/`modelBytes` |
+| `settings.resources.open` | ToHost | 在资源管理器中打开资源目录 |
+| `settings.developer` | ToHost | `enabled`；`settings.state` 回包带 `developerMode` |
 
 ### 6.3 06 阶段新增客户端方法与 IPC 契约
 
@@ -317,5 +326,6 @@ GET  /accepts                 支持的类型探测
 | P-007 | `server/endpoints/system.js`、`server/prisma/schema.prisma`、`server/utils/prisma/index.js` | 数据库位置与删除路径要跟随 `STORAGE_DIR`，否则会去找安装树 | 上游支持 `DATABASE_URL` | 06（已应用，`0007-prisma-database-url-from-env.patch`） |
 | P-008 | `server/utils/EmbeddingEngines/native/index.js` | 嵌入模型默认从 Hugging Face hub 下载，部分网络不可达 | 上游提供 `remoteHost` | 06（已应用，`0008-embedding-model-host.patch`） |
 | P-009 | `server/endpoints/api/workspace/index.js` | `vector-search` 仅为复用 `embedTextInput` 就构造聊天 Provider，无云 Key 时恒 500 | 上游把嵌入与聊天解耦 | 06（已应用，`0009-vector-search-without-chat-provider.patch`） |
+| P-010 | `server/utils/EmbeddingEngines/native/index.js` | 模型缓存硬编码在 `STORAGE_DIR/models`，桌面端无法跨数据根复用一个已下载模型 | 上游支持独立的模型缓存目录 | 08（已应用，`0010-embedding-model-dir.patch`） |
 
 补丁以 `services/anythingllm/patches/*.patch` 形式存放；`refresh.ps1 -Reference <path> -ApplyPatches` 重新复制后按文件名顺序应用，`UPSTREAM.json` 记录当前源码树 SHA-256。

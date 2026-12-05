@@ -257,6 +257,55 @@ internal static class Program
             Check("the metadata does not carry the whole body",
                   metadata is null || !metadata.ContainsKey("pageContent"));
         }
+
+        // --- retrieval becomes a fenced prompt (Order 08) ---------------------------
+        // No model is called here: this asserts the part the host owns — the excerpts that
+        // were really returned, and the shape they are handed to the model in.
+        Console.WriteLine("[17] the retrieved excerpts become a fenced prompt");
+        if (embedded.Success && embedded.Documents?.Count == 1)
+        {
+            var grounded = client.VectorSearchAsync(slug, TestFixtures.UniqueAnswer, 6, 0.25, CancellationToken.None)
+                .GetAwaiter().GetResult();
+            if (grounded.Error is not null || grounded.Sources is null || grounded.Sources.Count == 0)
+            {
+                Skip("retrieval can build a prompt", grounded.Error ?? "search returned nothing");
+            }
+            else
+            {
+                var citations = grounded.Sources
+                    .Select((source, index) => new Citation
+                    {
+                        CitationId = $"c{index + 1}",
+                        Title = source.Title ?? string.Empty,
+                        DocPath = source.DocPath ?? string.Empty,
+                        ChunkSource = source.ChunkSource ?? string.Empty,
+                        Text = source.Text ?? string.Empty,
+                        Score = source.Score ?? 0
+                    })
+                    .Where(citation => !string.IsNullOrWhiteSpace(citation.Text))
+                    .ToList();
+
+                var prompt = RagPrompt.Build(citations);
+                Check("the prompt carries the fixture answer", prompt.Contains(TestFixtures.UniqueAnswer));
+                Check("the excerpt is fenced as data",
+                      prompt.Contains("<knowledge_sources>") && prompt.Contains("<<<") && prompt.Contains(">>>"));
+                var located = citations.FirstOrDefault(citation => !string.IsNullOrWhiteSpace(citation.ChunkSource));
+                Check("the prompt names where the excerpt came from",
+                      located is null || prompt.Contains(located.ChunkSource),
+                      located?.ChunkSource ?? "(no location)");
+                Check("the prompt counts the sources it included",
+                      prompt.Contains("[1]") && citations.Count > 0);
+
+                var refusal = RagPrompt.NoReliableSource(slug, null);
+                Check("an empty result produces a refusal, not an invented answer",
+                      refusal.Contains("不作答") && refusal.Contains("没有找到"));
+                Check("the refusal names the workspace", refusal.Contains(slug));
+            }
+        }
+        else
+        {
+            Skip("retrieval can build a prompt", "the fixture was not embedded on this machine");
+        }
     }
 
     // ---- duplicates --------------------------------------------------------------

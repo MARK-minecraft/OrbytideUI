@@ -84,6 +84,26 @@ function kbStateLabel(a) {
   return '未启动';
 }
 
+/* ---------- 引擎未就绪 ----------
+   「启动服务」四个字对用户没有意义：他不知道引擎是什么、要等多久、失败了怎么办。
+   这一段把三件事说清楚，并给出重试与日志两个出口。 */
+function kbEngineEmptyHtml() {
+  const status = state.anything || {};
+  const failed = status.state === 'Failed' || status.state === 'Unavailable';
+  const starting = status.state === 'Starting' || status.state === 'Initializing';
+  const detail = status.message || (starting ? '正在启动，通常需要 10–40 秒。' : '');
+  return `<div class="kb-emptystate">
+    <b>${failed ? '知识引擎启动失败' : starting ? '知识引擎正在启动' : '知识引擎未启动'}</b>
+    <p>它是随程序安装的本地服务，负责把文档切片、向量化并检索——不需要单独下载，也不需要账号。</p>
+    <p>${failed ? '可以重试一次；如果仍然失败，日志里会有具体原因。首次启动通常 10–40 秒。' : '首次启动要初始化数据库和模型，通常 10–40 秒；之后是秒级。'}</p>
+    ${detail ? `<p class="hintline">${esc(detail)}</p>` : ''}
+    <div class="kb-emptyactions">
+      <button class="btn tiny solid" data-kb-start>${failed ? '重试启动' : '启动知识引擎'}</button>
+      <button class="btn tiny" data-kb-logs>查看日志</button>
+    </div>
+  </div>`;
+}
+
 /* ---------- 列表 ---------- */
 function renderKbList() {
   const list = $('#kbList');
@@ -93,14 +113,9 @@ function renderKbList() {
   const items = state.kbWorkspaces.filter(w => !q || (w.name || '').toLowerCase().includes(q) || (w.slug || '').toLowerCase().includes(q));
 
   if (!state.anything.ready) {
-    list.innerHTML = `<div class="empty-history">${esc(kbStateLabel(state.anything))}</div>`;
-    if (state.anything.state === 'Failed' || state.anything.state === 'Unavailable') {
-      const btn = document.createElement('button');
-      btn.className = 'btn tiny solid';
-      btn.textContent = '启动服务';
-      btn.addEventListener('click', () => post('anything.start'));
-      list.append(btn);
-    }
+    list.innerHTML = kbEngineEmptyHtml();
+    list.querySelector('[data-kb-start]')?.addEventListener('click', () => post('anything.start'));
+    list.querySelector('[data-kb-logs]')?.addEventListener('click', () => post('app.openLogs'));
     return;
   }
   if (!items.length) {
@@ -169,7 +184,7 @@ function renderKbDetail() {
   if (!detail) return;
   const w = currentWorkspace();
   if (!state.anything.ready) {
-    detail.innerHTML = `<div class="empty-history">启动知识引擎后即可管理工作区。</div>`;
+    detail.innerHTML = '<div class="empty-history">引擎就绪后，这里会显示所选空间的分块、检索与嵌入设置。</div>';
     return;
   }
   if (!w) {

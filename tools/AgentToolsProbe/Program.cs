@@ -198,7 +198,7 @@ internal static class Program
 
         // The gate must sit in front of the filesystem, not behind argument validation.
         // %TEMP% is not writable for this process on the dev box; keep the sandbox inside the repo.
-        var guardDir = Path.Combine(Directory.GetCurrentDirectory(), "guard-" + Guid.NewGuid().ToString("N")[..6]);
+        var guardDir = Path.Combine(Directory.GetCurrentDirectory(), "probe-guard-" + Guid.NewGuid().ToString("N")[..6]);
         Directory.CreateDirectory(guardDir);
         try
         {
@@ -223,6 +223,47 @@ internal static class Program
         finally
         {
             try { Directory.Delete(guardDir, true); } catch { }
+        }
+
+        // --- shell folder aliases -------------------------------------------------
+        // "在桌面写一个 x.md" arrives as 桌面\x.md. Treated as workspace-relative it used to
+        // create <workspace>\桌面\x.md: the write succeeded, the user saw nothing, and the
+        // product looked like it could not write to the desktop at all.
+        var aliasRoot = Path.Combine(Directory.GetCurrentDirectory(), "probe-alias-" + Guid.NewGuid().ToString("N")[..8]);
+        Directory.CreateDirectory(aliasRoot);
+        try
+        {
+            var files = new WorkspaceFileService(aliasRoot);
+            var desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+            var marker = "orbytide-alias-" + Guid.NewGuid().ToString("N")[..8] + ".md";
+            // The mapping is asserted through IsInsideRoot: a shell folder is by definition
+            // outside the workspace. Asserting the write itself would make this probe depend on
+            // the process token, which is exactly the condition it must not depend on.
+            Check("桌面 is not treated as a workspace folder", !files.IsInsideRoot(Path.Combine("桌面", marker)));
+            var wrote = files.ExecuteAsync(
+                new AgentToolCall("create_file", new() { ["path"] = Path.Combine("桌面", marker), ["content"] = "x" }),
+                default).GetAwaiter().GetResult();
+            var onDesktop = Path.Combine(desktop, marker);
+            // Either the file landed on the desktop, or the process is not allowed to write
+            // there and the error must name the desktop path — never a silent write elsewhere.
+            Check("the write targets the desktop",
+                  (wrote.Ok && File.Exists(onDesktop)) || wrote.Output.Contains(onDesktop), wrote.Output);
+            Check("nothing was created inside the workspace", !Directory.Exists(Path.Combine(aliasRoot, "桌面")));
+            try { File.Delete(onDesktop); } catch { }
+
+            // A project that really has a 桌面 folder keeps working: the real folder wins.
+            var localFolder = Path.Combine(aliasRoot, "桌面");
+            Directory.CreateDirectory(localFolder);
+            Check("a real workspace folder named 桌面 stays inside", files.IsInsideRoot(Path.Combine("桌面", "local.md")));
+            var localWrite = files.ExecuteAsync(
+                new AgentToolCall("create_file", new() { ["path"] = Path.Combine("桌面", "local.md"), ["content"] = "y" }),
+                default).GetAwaiter().GetResult();
+            Check("a real workspace folder named 桌面 is not hijacked",
+                  localWrite.Ok && File.Exists(Path.Combine(localFolder, "local.md")), localWrite.Output);
+        }
+        finally
+        {
+            try { Directory.Delete(aliasRoot, true); } catch { }
         }
 
         Console.WriteLine(failures == 0 ? "ALL PASS" : $"{failures} FAILED");

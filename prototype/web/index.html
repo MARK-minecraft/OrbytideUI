@@ -21,11 +21,6 @@
     <div class="label label-row"><span>最近对话</span><span class="label-actions"><button class="linkbtn" id="archivedToggle" title="显示或隐藏已归档的对话（归档不删除）">归档</button><button class="linkbtn" id="vaultBtn" hidden title="为聊天历史开启本机加密（AES-GCM）">加密</button><button class="linkbtn" id="exportChat" title="把当前对话导出为 Markdown（Windows 另存为）">导出</button></span></div>
     <div class="search-row" id="sessionSearchRow"><input class="session-search" id="sessionSearch" type="search" placeholder="搜索对话" autocomplete="off" spellcheck="false" aria-label="搜索对话"></div>
     <div class="session-list" id="sessionList"><div class="empty-history">正在读取历史…</div></div>
-    <div class="netpanel" id="netPanel" role="button" tabindex="0" title="代理网络状态（点击配置）">
-      <div class="net-top"><i class="dot offline" id="netDot"></i><b>网络</b><span class="net-state" id="netState">未启用</span></div>
-      <svg class="spark" id="sparkline" viewBox="0 0 208 30" preserveAspectRatio="none" aria-hidden="true"><path class="sp-down" id="spDown" d=""></path><path class="sp-up" id="spUp" d=""></path></svg>
-      <div class="net-bottom"><span class="dv" id="netDown">↓ 0 B/s</span><span id="netUp">↑ 0 B/s</span></div>
-    </div>
     <div class="rail-foot">
       <button class="foot-btn" id="openSettings" title="设置"><span class="ico">⚙</span><span class="foot-label">设置</span></button>
       <div class="foot-btn" style="cursor:default"><i class="dot ok"></i><span class="foot-label">默认档案</span></div>
@@ -45,7 +40,19 @@
         <div class="aurora" aria-hidden="true"><i class="a1"></i><i class="a2"></i><i class="a3"></i><i class="a4"></i><i class="noise"></i></div>
         <h1 class="hello">下午好，<em>想写点什么</em>。</h1>
         <p class="hello-sub">连接本机 Ollama，也可接入自己的云端模型。对话和加密历史保留在这台设备上。</p>
-        <form class="composer" id="heroComposer"><div class="modebar"><div class="seg" id="modeSeg" role="tablist" aria-label="对话模式"><button type="button" data-mode="chat" class="on" title="普通对话">对话</button><button type="button" data-mode="agent" title="Agent 模式">Agent</button></div><span class="modehint" id="modeHint"></span></div><div class="attach-strip" id="attachStrip" hidden></div><textarea id="heroInput" rows="1" placeholder="描述你的想法，或拖入 / 粘贴图片与文件…"></textarea><div class="composer-bar"><button class="chip" type="button" id="attachBtn" title="添加图片或文件">＋ 附件</button><input type="file" id="attachFile" multiple hidden><button class="chip" type="button" id="searchBtn" title="本次提问先搜索工作区，再回答（任何模式都能用）">⌕ 搜索</button><button class="chip" type="button" id="contextChip" title="查看上下文占用">上下文</button><button class="send" type="submit" aria-label="发送"><svg viewBox="0 0 16 16"><path d="M8 12.5v-9M4.2 7.3 8 3.5l3.8 3.8"/></svg></button></div></form>
+        <div class="startguide" id="startGuide" hidden>
+          <div class="startguide-head"><b>三步开始</b><span>还没有可用的模型</span></div>
+          <ol>
+            <li><span>1</span><div><b>选一个模型</b><small>本机 Ollama，或在设置里填一个云端服务（DeepSeek、火山等）</small></div></li>
+            <li><span>2</span><div><b>填地址与密钥</b><small>本机 Ollama 免密钥；云端服务粘贴自己的 API Key</small></div></li>
+            <li><span>3</span><div><b>回来说话</b><small>文件可直接拖进输入框；对话只保存在这台设备上</small></div></li>
+          </ol>
+          <div class="startguide-foot">
+            <button class="btn tiny solid" id="startGuideOpen">打开设置</button>
+            <button class="btn tiny" id="startGuideSkip">我自己来</button>
+          </div>
+        </div>
+        <form class="composer" id="heroComposer"><div class="modebar"><div class="seg" id="modeSeg" role="tablist" aria-label="对话模式"><button type="button" data-mode="chat" class="on" title="普通对话">对话</button><button type="button" data-mode="agent" title="Agent 模式">Agent</button></div><span class="modehint" id="modeHint"></span></div><div class="attach-strip" id="attachStrip" hidden></div><textarea id="heroInput" rows="1" placeholder="描述你的想法，或拖入 / 粘贴图片与文件…"></textarea><div class="composer-bar"><button class="chip" type="button" id="attachBtn" title="添加图片或文件">＋ 附件</button><input type="file" id="attachFile" multiple hidden><button class="chip" type="button" id="searchBtn" title="本次提问先搜索工作区，再回答（任何模式都能用）">⌕ 搜索</button><button class="chip" type="button" id="ragBtn" title="让回答基于知识库；默认关闭，不会把普通聊天偷偷发给知识库">知识库：关</button><select class="chip" id="ragWorkspace" hidden title="选择知识空间"></select><button class="chip" type="button" id="contextChip" title="查看上下文占用">上下文</button><button class="send" type="submit" aria-label="发送"><svg viewBox="0 0 16 16"><path d="M8 12.5v-9M4.2 7.3 8 3.5l3.8 3.8"/></svg></button></div></form>
         <div class="hint">Enter 发送 · Shift+Enter 换行 · 拖入或粘贴图片/文件 · /model 获取模型 · /compact 压缩上下文 · Ctrl+B 折叠导航</div>
       </section>
       <section class="thread" id="thread" hidden><div id="messages"></div><div class="summary" id="summary" hidden></div></section>
@@ -55,7 +62,7 @@
       </section>
       <div class="dock" id="dock" hidden><div id="dockSlot"></div><div class="meta">回答由所选模型生成，请核对重要内容。</div></div>
     </section>
-    <footer class="status"><span id="connectionStatus">等待 WebView 桥接</span><div class="right"><span id="speedStatus" class="speed">— tok/s</span><span id="tokenStatus">Token：未知</span><span id="saveStatus">加密历史</span></div></footer>
+    <footer class="status"><span id="connectionStatus">等待 WebView 桥接</span><div class="right"><span id="speedStatus" class="speed"></span><span id="tokenStatus"></span><span id="saveStatus"></span></div></footer>
   </main>
 </div>
 
@@ -119,6 +126,7 @@
 <script src="js/md.js"></script>
 <script src="js/chat.js"></script>
 <script src="js/chat-messages.js"></script>
+<script src="js/citations.js"></script>
 <script src="js/panels/history.js"></script>
 <script src="js/panels/messages.js"></script>
 <script src="js/bridge-work.js"></script>

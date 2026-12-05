@@ -10,11 +10,14 @@ function submit(textarea) {
   if (pendingAttachments.some(item => item.status === 'busy')) { showToast('附件还在上传，请稍等'); return; }
   requestId = `req-${Date.now()}-${Math.random().toString(16).slice(2)}`;
   const sentMode = effectiveMode();
+  const rag = ragMode();
   post('chat.send', {
     text,
     requestId,
     mode: sentMode,
     searchOnce: searchRequested,
+    rag,
+    workspace: rag === 'off' ? '' : ragWorkspaceSlug(),
     attachmentIds: pendingAttachments.map(item => item.id)
   });
   if (searchRequested) setSearch(false, false);
@@ -61,6 +64,15 @@ document.addEventListener('keydown', event => {
 }, true);
 $$('#modeSeg button').forEach(button => button.addEventListener('click', () => setMode(button.dataset.mode)));
 $('#searchBtn').addEventListener('click', () => setSearch(!searchRequested));
+$('#ragBtn').addEventListener('click', cycleRagMode);
+$('#ragWorkspace').addEventListener('change', event => {
+  state.ragWorkspace = event.target.value;
+  try { localStorage.setItem('orbytide.ragWorkspace', state.ragWorkspace); } catch { /* 忽略 */ }
+});
+try {
+  state.ragMode = localStorage.getItem('orbytide.ragMode') || 'off';
+  state.ragWorkspace = localStorage.getItem('orbytide.ragWorkspace') || '';
+} catch { /* 隐私模式忽略 */ }
 $$('#pageTabs button').forEach(button => button.addEventListener('click', () => setPage(button.dataset.page, true)));
 $('#trailFilter').addEventListener('input', renderTrail);
 $('#trailClear').addEventListener('click', () => { trailReset(); showToast('轨迹已清空'); });

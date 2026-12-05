@@ -1,6 +1,7 @@
 'use strict';
 
 const PANEL_EVENTS = new Set([
+  'settings.resources',
   'settings.state',
   'settings.saved',
   'settings.error',
@@ -48,6 +49,10 @@ function isPanelEvent(type) { return PANEL_EVENTS.has(type); }
 
 function handlePanelEvent(type, payload) {
   switch (type) {
+    case 'settings.resources':
+      state.resources = payload;
+      if (!$('#settingsScrim').hidden && !$('#paneGeneral').hidden) renderResources();
+      break;
     case 'settings.state':
       state.providers = payload.providers || [];
       state.selectedConnectionId = payload.selectedConnectionId || '';
@@ -55,6 +60,7 @@ function handlePanelEvent(type, payload) {
       state.local = payload.local || {};
       state.catalog = payload.catalog || {};
       if (payload.permissionConfirm !== undefined) state.permissionConfirm = !!payload.permissionConfirm;
+      if (payload.developerMode !== undefined) applyDeveloperMode(!!payload.developerMode);
       state.approvedTools = payload.approvedTools || [];
       // A provider can carry hundreds of models. Rebuilding every settings row takes long
       // enough to freeze an answer that is still streaming, so only pay that cost when the
@@ -250,6 +256,8 @@ function handlePanelEvent(type, payload) {
       if (payload.ok) {
         state.kbWorkspaces = payload.items || [];
         renderKbList();
+        // 输入区的知识库开关依赖这份列表（没有空间时不能假装已开启）。
+        renderRagControl();
       } else showToast(payload.error?.message || '读取工作区失败');
       break;
     case 'anything.workspace': {
@@ -259,6 +267,7 @@ function handlePanelEvent(type, payload) {
         const index = state.kbWorkspaces.findIndex(w => w.slug === item.slug);
         if (index >= 0) state.kbWorkspaces[index] = item;
         else state.kbWorkspaces.push(item);
+        renderRagControl();
 
         // 迟到响应保护：详情拉取与保存都带 requestId。只有“当前选中工作区的最新
         // 详情”或“最近一次保存”才允许重置草稿；过期响应只合并列表数据、不碰草稿。

@@ -36,6 +36,7 @@ function handleMessage(event) {
       diagnostics = payload.diagnostics || diagnostics;
       crashLog = payload.crashLog || '';
       state.dataRoot = payload.dataRoot || state.dataRoot;
+      if (payload.developerMode !== undefined) applyDeveloperMode(!!payload.developerMode);
       if (crashLog) showCrashBanner();
       if (diagnostics && diagnostics.items && !diagnostics.ok) renderProbeBanner();
       renderContextChip();
@@ -106,6 +107,11 @@ function handleMessage(event) {
       activeThink.querySelector('.tmeta').textContent = `~${fmtTok(activeThinkText.length / 2.4)}`;
       scrollThread();
       break;
+    case 'chat.retrieval':
+      // 迟到的检索结果不能画到新一轮的气泡上。
+      if (payload.requestId && requestId && payload.requestId !== requestId) break;
+      showRetrieval(payload);
+      break;
     case 'chat.delta':
       if (payload.requestId !== requestId || !activeAssistantBody) break;
       activeAssistantText += payload.content || '';
@@ -130,8 +136,11 @@ function handleMessage(event) {
         ? stream.chars / 2.4 / Math.max(0.1, (performance.now() - stream.startedAt) / 1000)
         : 0;
       const finalRate = Number.isFinite(reported) && reported > 0 ? reported : measured;
-      $('#speedStatus').textContent = finalRate > 0 ? `${finalRate.toFixed(1)} tok/s` : '— tok/s';
-      $('#tokenStatus').textContent = `Token ${fmtTok(payload.inputTokens)} in / ${fmtTok(payload.outputTokens)} out`;
+      $('#speedStatus').textContent = finalRate > 0 ? `${finalRate.toFixed(1)} tok/s` : '';
+      // 账单口径只对需要它的人有意义：默认不显示。
+      $('#tokenStatus').textContent = state.developerMode
+        ? `Token ${fmtTok(payload.inputTokens)} in / ${fmtTok(payload.outputTokens)} out`
+        : '';
       updateSummary();
       renderContextChip();
       break;
@@ -164,14 +173,16 @@ function handleMessage(event) {
       }
 
       $('#connectionStatus').textContent = `已完成 · ${state.selectedModelId}`;
-      $('#saveStatus').textContent = state.vault === 'unlocked' ? '已加密保存' : '仅当前窗口';
+      $('#saveStatus').textContent = state.vault === 'unlocked' ? '已加密保存' : (state.developerMode ? '仅当前窗口' : '');
       const elapsed = stream.startedAt ? Math.max(0.1, (performance.now() - stream.startedAt) / 1000) : 0;
       const chars = activeAssistantText.length;
       // 生成结束后蓝字归零，最终速率只留在接收条里，避免看起来还在接收。
-      $('#speedStatus').textContent = '0.0 tok/s';
+      setSpeedIdle();
       flushAssistantRender();
       const rate = stream.chars ? (stream.chars / 2.4 / elapsed).toFixed(1) : '0.0';
-      dlFinish('接收完成', `共 ${fmtTok(chars)} 字符 · ~${fmtTok(estimateTokenCount(activeAssistantText))} tok · ${rate} tok/s · ${elapsed ? elapsed.toFixed(1) + 's' : '已保存'}`, 'done');
+      dlFinish('接收完成', state.developerMode
+        ? `共 ${fmtTok(chars)} 字符 · ~${fmtTok(estimateTokenCount(activeAssistantText))} tok · ${rate} tok/s · ${elapsed ? elapsed.toFixed(1) + 's' : '已保存'}`
+        : `${elapsed ? elapsed.toFixed(1) + 's' : ''}`, 'done');
 
       // 工具真的跑过：气泡留着，说明为什么没有文字；第二次仍然空：说明原因而不是留灰框。
       if (empty) {

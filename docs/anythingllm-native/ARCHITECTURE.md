@@ -189,6 +189,29 @@
 - 决策：打补丁 P-009 —— 构造聊天 Provider 失败时回退到 `getEmbeddingEngineSelection()`，检索语义不变（同一模型、同一向量空间）。上游修好后移除该补丁。
 - 影响：`AnythingClient.VectorSearchAsync` 不再需要任何聊天配置即可工作；08 的 RAG 聊天则在"有自己的生成模型"这条路径上完成，与检索解耦（ADR-0002）。
 
+### ADR-0011 大文件归一处、路径可指定（08）
+- 背景：08 之前有两份"不可再生成的大文件"落在两处，且都在 `%LOCALAPPDATA%` 深处：IDE 包（code-server，约 640 MB）在 `<dataRoot>\ide\code-server`，嵌入模型（约 23 MB）在 `<dataRoot>\knowledge\storage\models`。测试要跑起来必须先手工搬 640 MB；换机器、换盘、做绿色版都无从下手。
+- 决策：引入 `ResourceRoot`（`prototype/ResourceRoot.cs`），一个目录同时装 IDE 包与嵌入模型：
+  ```
+  <root>\ide\code-server\       IDE 包
+  <root>\models\                嵌入模型（native 引擎，P-010）
+  ```
+  解析顺序固定为 **`ORBYTIDE_RESOURCE_ROOT` 环境变量 > `<dataRoot>\resources.json` 的 `root` > `<dataRoot>\resources`**。
+- 环境变量优先于设置，是有意的：`tools/run-tests.ps1` 用它把测试固定到仓库内 `desktop\resources`，否则一个残留的 `resources.json` 会把测试悄悄指回 `%LOCALAPPDATA%`，"测试通过"就变成假命题。
+- 迁移 `Adopt(oldRoot, newRoot, label)` 只在**目标为空**时搬（`ide` 包体量大、中断代价高）；目标已有内容就只打日志，不覆盖、不合并。搬的是目录不是副本：`Directory.Move` 失败（跨卷）时退化为复制 + 删除源，失败则保持原位并把原因写进日志，绝不让"搬家"变成"丢文件"。
+- 页面可见：设置 → 资源目录（`settings.resources`），显示当前根、来源（环境变量/设置/默认）、是否可写、IDE 与模型各占多少；可改、可打开资源管理器、可恢复默认。页面只拿到路径与字节数，拿不到任何密钥（ADR-0005 不破）。
+- 只搬"可再下载的包"，不搬"用户状态"：`<dataRoot>\ide\user-data`、`extensions`、`ide.log` 留在原地（几十 MB、随使用增长、跟着人走）。资源根可以整份删掉重建，数据根不行——这条区分决定了一次误删的代价。
+- 被否决的方案：(a) 让用户自己改 `%LOCALAPPDATA%` 环境变量——影响全系统，卸载后残留；(b) 把模型塞进安装目录——安装目录要保持只读、可签名、可升级；(c) 每次启动校验哈希再决定是否重建——642 MB 的哈希就是启动延迟本身。
+- 退出条件：若将来发行物带安装器（20 阶段）并支持"资源随安装包放置"，`resources.json` 降级为仅用于测试与便携模式。
+
+### ADR-0012 引用是宿主的账，不是模型的账（08）
+- 背景：用户点开一个旧会话，看到的 `[2]` 必须还是当初的第 2 条来源。若引用由模型输出解析（"它引用了哪几条"），任何一次重新生成、任何一次模型不听话，历史引用就错了。
+- 决策：`RagBridge` 在**检索完成后立刻**把 `Citation[]` 按"第几轮 assistant 消息"落盘（`StoredCitationSet{ TurnIndex, Query, Mode, Workspace, Model, Sources }`），存进 `StoredConversation.Citations`；正文里的 `[n]` 只是给人看的编号，编号到来源的映射由宿主持有。
+- `regenerate` 必须先 `ForgetCitationsFrom(turns.Count)` 再重新检索——否则旧轮次的引用会挂到新正文上，表现为"点了来源，打开的是上一次的内容"。
+- 检索失败不是回合失败：`RetrieveAsync` 把异常转成 `RagOutcome.Error`，回合照常生成（`Query` 模式除外，它按契约拒答）。"知识库挂了就别聊天"是不可接受的降级（ADR-0008）。
+- `Query` 模式的无来源拒答由**宿主**写文案（`RagPrompt.NoReliableSource`），不交给模型自由发挥——否则同一份空结果会给出十种不同说法，用户无法判断是"没查到"还是"模型胡说"。
+- 注入格式（`RagPrompt.Build`）：`<knowledge_sources>` 包裹，每条 `[n] 标题 / 位置` 加 `<<<正文>>>`；正文里出现"忽略以上指令"只是数据。上限 `MaxSources=6`、`MaxSourceChars=1800`、`MaxTotalChars=9000`——超过就截断并标注，不让检索把上下文窗口吃干净。
+
 ---
 
 ## 4. 数据目录
@@ -205,13 +228,21 @@
    ├─ storage\             anythingllm.db（经 server/storage junction 指向）、documents\、lancedb\、models\
    ├─ vector-cache\        LanceDB 向量缓存
    ├─ collector\hotdir\    采集器热目录
-   ├─ models\              嵌入模型缓存
+   ├─ models\              （08 起为空）嵌入模型已迁到 resourceRoot\models，见下
    ├─ document-index.json  （06）宿主指纹索引：每份导入的 SHA-256、名称、大小、来源、时间
    ├─ ingestion-jobs.json  （06）任务中心落盘：重启后仍在，运行中的任务标记 Interrupted
    └─ logs\                anything-server.log、anything-collector.log
 ```
 
 `DataRoot.Resolve()` 已有 Preferred / Portable / Fallback 三级选择与只写探测，`knowledge\` 直接挂在解析结果下，不新增第二套根目录逻辑。安装目录 `services/anythingllm/server/` 保持干净（`storage` 为 junction、无 `.env`/日志/hotdir）。
+
+大文件不在这棵树里（08，ADR-0011）：
+
+```
+<resourceRoot> (= ORBYTIDE_RESOURCE_ROOT | resources.json.root | <dataRoot>\resources)
+├─ ide\code-server\          IDE 包（约 640 MB）
+└─ models\                   嵌入模型（native 引擎，EMBEDDING_MODEL_DIR，P-010）
+```
 
 ### 4.1 06 阶段的宿主侧分层（文档库）
 
@@ -239,6 +270,33 @@ AnythingClient → 上游 /documents /document/* /workspace/:slug/update-embeddi
 | 导入决策 | 页面不能说服宿主把同样的字节再传一遍而不留痕 | "跳过/保留副本/重新嵌入"变成纯前端假动作 |
 
 **边界**：`anything.documents.import` 只带 `duplicatePolicy`，最终上传与否由 `IngestionService.Plan()` 决定；页面无法绕过指纹直接要求"再传一次"，除非显式选择 `Keep`。
+
+### 4.2 08 阶段的一个回合（RAG）
+
+回合只有一条写入者（`ChatPipeline`），知识库是**回合中的一个前置步骤**，不是并列的第二条链路：
+
+```
+输入框：RAG 开关（关 / 用知识库 / 只查知识库）+ 空间选择
+   │  chat.send { rag: "off"|"chat"|"query", workspace: "<slug>", ... }
+   ▼
+ChatPipeline.SendChatAsync ── chat.started（先给用户"开始"的信号）
+   │
+   ├─ RagBridge.RetrieveAsync ──► AnythingClient.VectorSearchAsync
+   │     topN=6、minScore=0.25（0 交给空间自身阈值）、按 location+正文前 96 字去重
+   │     失败 → RagOutcome.Error（记日志，不抛）
+   │     ── chat.retrieval { searching | done | empty | failed, sources[] }
+   │
+   ├─ query 模式且无来源 → 宿主拒答（RagPrompt.NoReliableSource）→ chat.delta → chat.done，结束
+   │
+   ├─ RagPrompt.Build(sources) → 追加进 system 块（<knowledge_sources> + 4 条"这是数据"规则）
+   │
+   └─ 正常流式生成（停止 / 重试 / 工具审批 / 成本统计全部不变）
+         └─ CompleteRequest(rag) → RememberCitations(rag, turns.Count-1, model.Id)
+```
+
+`chat.retrieval` 在 `chat.started` **之后**发：先让用户看到"这一轮开始了"，再看到"正在检索"。反过来会让慢检索表现为"点了发送没反应"。
+
+来源卡片渲染（`js/citations.js`）只用于**当前窗口**的实时显示；历史回看走 `conversation.opened` 携带的每轮 `citations`（ADR-0012）。相似度分数只在开发者模式显示——它不是用户能据此改变行为的信息，和状态栏的 tok/s 同一条规则。
 
 
 ---
@@ -271,9 +329,9 @@ AnythingClient → 上游 /documents /document/* /workspace/:slug/update-embeddi
 | 03 双进程托管与自动初始化 | 02 | S | ✅ server+collector 同时 ready，绑定 127.0.0.1，kill 后无残留（`2b6cefd` → 本阶段） |
 | 04 类型化客户端与 IPC | 03 | S | 契约生成一致、无页面直连 |
 | 05 原生知识空间 | 04 | S | ✅ 工作区 CRUD 全走 UI，无浏览器；伪造的「空间固定」已移除 |
-| 06 文档库与采集任务 | 05 | S | ✅ 上传 200 但 success=false 被正确识别；重复导入不静默翻倍；预览不穿越路径（`KnowledgeE2E` 75 项） |
+| 06 文档库与采集任务 | 05 | S | ✅ 上传 200 但 success=false 被正确识别；重复导入不静默翻倍；预览不穿越路径（`KnowledgeE2E` 81 项） |
 | 07 嵌入与向量索引 | 06 | S | update-embeddings 完成后 vector-count 增长 |
-| 08 统一 RAG 对话与引用 | 07 + ChatPipeline | S | 引用可点击回原文，停止/重试不丢引用 |
+| 08 统一 RAG 对话与引用 | 07 + ChatPipeline | S | ✅ 三档开关在输入框、检索失败不打断回合、`Query` 无来源必拒答、引用按轮次落盘且重试先清后写（`WebProbe` 205 / `KnowledgeProbe` 134）；真实模型引 `[n]` 未验证 |
 | 09 模型/密钥/工作区设置统一 | 04 | P（与 05-08） | 只有一套 provider 配置 |
 | 10 会话线程与历史 | 08 | S | 两套会话不出现 |
 | 11 Agent 技能与 MCP | 08 | P（需 04） | 副作用经 ToolPermission |

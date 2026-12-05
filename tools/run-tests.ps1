@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     Runs every probe in this folder and reports one summary.
 
@@ -36,6 +36,13 @@ param(
 $ErrorActionPreference = 'Stop'
 $tools = $PSScriptRoot
 $desktop = Split-Path -Parent $tools
+
+# The IDE bundle and the embedding model live in one shared folder (see prototype/ResourceRoot.cs).
+# Pointing the run at it is what makes the real E2E start without downloading 23 MB every time.
+$sharedResources = Join-Path $desktop 'resources'
+if ((Test-Path $sharedResources) -and -not $env:ORBYTIDE_RESOURCE_ROOT) {
+    $env:ORBYTIDE_RESOURCE_ROOT = $sharedResources
+}
 
 $steps = @(
     @{ Name = 'IpcGen';   Kind = 'dotnet'; Dir = 'IpcGen';         Args = @('run', '--nologo', '-v', 'q', '--', '--check') }

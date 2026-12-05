@@ -148,7 +148,13 @@ internal sealed class AnythingEngine : IDisposable
     public string DocumentsDir => Path.Combine(StorageDir, "documents");
     public string VectorCacheDir => Path.Combine(dataRoot, "knowledge", "vector-cache");
     public string CollectorHotDir => Path.Combine(dataRoot, "knowledge", "collector", "hotdir");
-    public string ModelsDir => Path.Combine(StorageDir, "models");
+    /// <summary>
+    /// Where the native embedder keeps its ONNX weights. This is the shared resource root, not
+    /// the engine's storage folder: the model is downloaded once, is the largest file the app
+    /// owns, and a test run must be able to reuse it (patch P-010 teaches the embedder to read
+    /// <c>EMBEDDING_MODEL_DIR</c>, because upstream hard-codes <c>STORAGE_DIR/models</c>).
+    /// </summary>
+    public string ModelsDir => ResourceRoot.Models(dataRoot);
 
     /// <summary>
     /// Where the Prisma database lives. The upstream schema used a path relative to the
@@ -173,6 +179,9 @@ internal sealed class AnythingEngine : IDisposable
 
     private void EnsureDirectoryTree()
     {
+        // A model downloaded by an older build sits under the engine's storage tree. Move it
+        // into the shared root once, before the engine is told where to look.
+        ResourceRoot.Adopt(Path.Combine(StorageDir, "models"), ModelsDir, "the embedding model");
         foreach (var dir in new[]
         {
             RuntimeDir, StorageDir, DocumentsDir, VectorCacheDir, CollectorHotDir, ModelsDir, LogDirectory
@@ -530,6 +539,10 @@ internal sealed class AnythingEngine : IDisposable
         psi.Environment["COLLECTOR_HOST"] = "127.0.0.1";
         psi.Environment["VECTOR_DB"] = "lancedb";
         psi.Environment["STORAGE_DIR"] = StorageDir;
+        // Patch P-010: upstream resolves the embedding cache as STORAGE_DIR/models, which would
+        // bury the weights inside the engine's private storage tree. The host owns that folder
+        // so the model survives an engine reset and can be shared with automated runs.
+        psi.Environment["EMBEDDING_MODEL_DIR"] = ModelsDir;
         // The vendored schema reads the database location from DATABASE_URL (patch P-007).
         // Without it the CLI and the client would fall back to the install-tree path.
         psi.Environment["DATABASE_URL"] = DatabaseUrl;

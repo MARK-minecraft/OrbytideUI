@@ -13,6 +13,12 @@ internal sealed class StoredConversation
     public string ConnectionName { get; set; } = string.Empty;
     public string Model { get; set; } = string.Empty;
     public List<OllamaChatTurn> Turns { get; set; } = [];
+    /// <summary>
+    /// Which excerpts each assistant turn was given. Stored beside the transcript, not inside
+    /// it: the text must stay exactly what the model said, and the sources must stay available
+    /// after the document is deleted or the workspace is re-embedded.
+    /// </summary>
+    public List<StoredCitationSet> Citations { get; set; } = [];
     public DateTimeOffset UpdatedAt { get; set; }
 
     // Running totals for the whole conversation, shown under the thread.

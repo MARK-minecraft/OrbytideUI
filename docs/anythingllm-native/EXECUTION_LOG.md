@@ -498,3 +498,81 @@ tools/run-tests.ps1
 2. 嵌入指纹要落在**空间维度**，与 `WorkspaceSettings` 互不覆盖；`update-embeddings` 才是真正入库的调用，`vector-count` 增长才算完成。
 3. 模型缓存要进设置页并显示体积/来源；`EMBEDDING_MODEL_HOST` 应成为可保存的设置项，而不是只认环境变量。
 4. `IngestionService` 的并发上限目前是常量；07 的批量嵌入（`embed-progress` 轮询）接入后需要按引擎能力调。
+
+---
+
+## 08 统一 RAG 对话与来源引用（含资源目录）
+
+日期：2026-12-05
+基线提交：`0e6d9cc`（06 文档库与采集）
+
+### 改动
+
+| 文件 | 类型 | 内容 |
+|---|---|---|
+| `prototype/Rag.cs` | 新增 | `RagMode`(Off/Chat/Query)、`Citation`、`RagOutcome`；`RagPrompt.Build` 把片段围在 `<knowledge_sources>` 里并前置四条规则；`NoReliableSource` 由宿主写拒答 |
+| `prototype/RagBridge.cs` | 新增 | 单轮检索编排（工作空间、topN、0.25 阈值、去重）、`chat.retrieval` 状态推送、按轮次记录引用、重新生成时丢弃旧引用 |
+| `prototype/ResourceRoot.cs` | 新增 | 一个目录放 IDE 包与嵌入模型：`ORBYTIDE_RESOURCE_ROOT` > `resources.json` > `<dataRoot>/resources`；旧位置自动迁移 |
+| `prototype/WorkspaceFileService.cs` | 修改 | `桌面/文档/下载` 等 shell 别名解析（仅当工作区没有同名真实目录）；写外部路径时回报绝对路径；无权写入的错误改为可执行的下一步 |
+| `prototype/ChatPipeline.cs` | 修改 | `chat.send` 增加 `rag`/`workspace`；检索在建 prompt 之前；来源注入 system 块；查询模式无来源直接拒答；`CompleteRequest` 落引用 |
+| `prototype/ChatHistoryStore.cs` / `SessionBridge.cs` | 修改 | `StoredConversation.Citations`；打开会话时按轮次回放来源；删除/新建会话时清理 |
+| `prototype/AnythingClient.cs` | 修改 | `VectorSearchAsync` 支持 `scoreThreshold`（0 = 用工作区设置） |
+| `prototype/AnythingEngine.cs` / `IdeServer.cs` | 修改 | 模型与 IDE 包改为资源目录；`EMBEDDING_MODEL_DIR` 注入（P-010）；旧目录一次性迁移 |
+| `prototype/FeatureFlags.cs` / `ChatSettingsStore.cs` | 修改 | 新增 `DeveloperMode`；**修复 `features` 节点在保存时被丢弃**（此前关掉的开关会在下次保存后悄悄回到默认） |
+| `prototype/Ipc/Contracts.cs` | 修改 | `chat.send` 增 `rag`/`workspace`；新增 `chat.retrieval`、`settings.resources`、`settings.resources.save`、`settings.resources.open`、`settings.developer`；`settings.state` 增 `developerMode` |
+| `prototype/web/js/citations.js` | 新增 | 检索状态行、编号来源卡、原文弹窗；分数只在开发者模式显示 |
+| `prototype/web/js/chat.js` / `input.js` | 修改 | 输入区知识库开关（关/参考/仅资料）与空间选择；发送携带 `rag` 与 `workspace` |
+| `prototype/web/js/chat-messages.js` / `bridge.js` | 修改 | 首字延迟 `思考中… 8.2s` → 出字后切速率 → 结束 3 秒淡出；token 计数与"仅当前窗口"仅开发者模式；历史消息回放来源 |
+| `prototype/web/js/knowledge.js` | 修改 | 空状态说明引擎是什么、要等多久、失败怎么办，并给出重试与日志两个出口 |
+| `prototype/web/js/models.js` | 修改 | 无可用模型时显示"三步开始"引导卡 |
+| `prototype/web/js/panels/settings.js` | 修改 | 资源目录（路径/体积/可写/打开/恢复默认）、开发者模式开关、高级/实验性说明；元数据未同步时隐藏上下文与价格两列 |
+| `prototype/web/js/panels/proxy.js` / `status.js` | 修改 | 代理页对缺 `nodes` 的配置做兜底（此前会整页 TypeError）；主界面移除恒为 0 的网络仪表 |
+| `prototype/web/index.html` / `styles/panels.css` | 修改 | 知识库开关、引导卡、来源与弹窗样式；状态栏静止时留空 |
+| `services/anythingllm/server/utils/EmbeddingEngines/native/index.js` | 修改 | **P-010**：模型缓存读 `EMBEDDING_MODEL_DIR` |
+| `services/anythingllm/patches/0010-embedding-model-dir.patch` | 新增 | 见上 |
+| `tools/KnowledgeProbe` | 修改 | `[14]` 检索提示词：围栏、规则在前、注入命令留在围栏内、超长截断、总量上限、拒答文案、模式解析 |
+| `tools/KnowledgeE2E` | 修改 | `[17]` 真实检索结果直接构 prompt：含夹具答案、来源位置、围栏与编号；无结果时走拒答 |
+| `tools/WebProbe` | 修改 | `[13]` 开关默认关、发送携带 rag/workspace、状态行、来源编号与转义、点开原文、开发者模式相关度、空结果不造假；代理段改为"默认不进导航" |
+| `tools/AgentToolsProbe` | 修改 | 桌面别名：`桌面/x.md` 不再写进工作区；工作区真有 `桌面` 目录时不被劫持 |
+| `tools/run-tests.ps1` | 修改 | 自动把 `ORBYTIDE_RESOURCE_ROOT` 指向 `desktop/resources` |
+
+### 真实命令与结果
+
+```
+dotnet run --project tools/KnowledgeE2E            （ORBYTIDE_RESOURCE_ROOT=desktop/resources，模型未重新下载）
+  [15] embedding and retrieval      PASS
+  [17] the retrieved excerpts become a fenced prompt   PASS
+  ALL PASS（81 项）
+
+tools/run-tests.ps1
+  IpcGen 0 | IpcProbe 32 | AgentTools 70 | SessionProbe 48 | LogProbe 22 | ProxyProbe 4
+  WebProbe 205 | AnythingRuntimeProbe 47 | AnythingClientProbe 123 | KnowledgeProbe 134
+  KnowledgeE2E 81
+  766 checks passed in 46.6s
+```
+
+### 本阶段修掉的真问题
+
+1. **`features` 节点在保存时被丢弃**。`FeatureFlags` 读的是 `chat-settings.json` 的 `features`，但 `PersistedChatSettings` 没有这个字段，任何一次保存（改服务商、加模型）都会把整块开关抹掉。开发者模式一上线就会踩到：关掉后动一下设置又自己开了。
+2. **代理页缺 `nodes` 会整页崩**。`paintProxyNodes` 直接读 `config.nodes.length`，配置里没有这个字段时抛 TypeError；代理此前被导航隐藏，所以没人触发过。
+3. **`桌面/readme.md` 被当成工作区相对路径**。写入成功但落在 `<工作区>\桌面\`，用户看桌面什么也没有。现在只有工作区没有同名真实目录时才映射到 shell 文件夹，并回报绝对路径。
+4. **主界面那个恒为 0 的网络仪表**。它只服务于代理，且任何用户都会读成"坏了"；已移除，流量只在代理页内部显示。
+5. **知识库空状态只说"启动服务"**。用户不知道引擎是什么、等多久、失败怎么办；现在三件事都写清楚，并给重试与日志两个出口。
+6. **模型表在元数据未同步时显示两列空的"上下文/成本"**。现在同步前直接不显示这两列。
+7. **状态栏常驻 `0.0 tok/s` 与账单数字**。改为：首字未出显示 `思考中… 8.2s`，出字后显示速率，结束 3 秒淡出；token 与"仅当前窗口"只在开发者模式。
+
+### 未验证项（不得视为通过）
+
+- **未做真实模型回合**：没有云端 Key，E2E 验证的是"检索 → 围栏 prompt"和"无来源拒答"，模型是否按 `[n]` 引用没有实测。用真实 Key 才可宣称端到端。
+- 未在真实 WebView2 中看过引用弹窗与来源卡的渲染；只有 jsdom 结构断言。
+- 未验证多空间并发检索：当前一回合只查一个空间，全局 topN 固定 6，没有跨空间去重。
+- 未实现"不使用某文档/固定文档"约束（工单 08 第 9 条）。
+- 未实现附件"保存到知识库"的二次动作（第 8 条）：附件仍只是临时上下文。
+- 嵌入指纹尚未落地（属 07，已把实现交给子 agent 在 `handoff/order-07`）。
+- 桌面写入在**从自动化沙箱启动的进程**里仍会被系统拒绝；这是进程令牌问题，产品侧只做到"说清原因 + 给下一步"，没有绕过系统权限。
+
+### 下一阶段注意事项
+
+1. 08 的模型回合必须在有 Key 的环境补一次真实问答，并把"回答含 `[n]` 且 n 指向夹具"写进 E2E。
+2. `citationId` 目前按 `c1..cn` 生成，只在一轮内唯一；跨轮对比需要带 turnIndex。
+3. 引用目前整段落盘，长文档会撑大会话文件；07 的指纹落地后可只存 location+hash+摘要。

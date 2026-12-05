@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text.Json;
 
 namespace NativeAssistantPrototype;
@@ -439,8 +440,100 @@ public sealed partial class MainWindow
         local = new { connected = localConnected, error = localError, count = installedModels.Count },
         catalog = CatalogPayload(),
         permissionConfirm = FeatureFlags.Current.PermissionConfirm,
+        developerMode = FeatureFlags.Current.DeveloperMode,
         approvedTools = permissions.Permanent.ToArray()
     });
+
+    /// <summary>
+    /// Developer mode is a display switch, not a capability: it only reveals numbers the host
+    /// already computes (rates, token counts, model host, retrieval scores). It is stored with
+    /// the other features so it survives a restart and can be turned off by editing one file.
+    /// </summary>
+    private void SetDeveloperMode(bool enabled)
+    {
+        settings.Features ??= new FeatureFlags();
+        settings.Features.DeveloperMode = enabled;
+        FeatureFlags.Apply(settings.Features);
+        var saveError = settingsStore.TrySave(settings);
+        if (!string.IsNullOrWhiteSpace(saveError))
+        {
+            Send("settings.error", new { message = saveError });
+            return;
+        }
+        Send("settings.saved", new { message = enabled ? "已开启开发者模式。" : "已关闭开发者模式。" });
+        SendSettingsState();
+    }
+
+    /* ---------- 资源目录（IDE 包 + 嵌入模型） ---------- */
+
+    /// <summary>
+    /// The one folder that holds the two large downloads. The page needs to show where it is,
+    /// how big it has grown and whether it is writable, because "为什么又下载了 23 MB" is not
+    /// answerable from a log file the user never opens.
+    /// </summary>
+    private void SendResourceState()
+    {
+        var root = ResourceRoot.Resolve(dataRoot);
+        Send("settings.resources", new
+        {
+            ok = true,
+            root,
+            defaultRoot = Path.Combine(dataRoot, "resources"),
+            origin = ResourceRoot.Origin(dataRoot),
+            writable = DataRoot.IsWritable(root),
+            ideBytes = FolderBytes(ResourceRoot.IdeBundle(dataRoot)),
+            modelBytes = FolderBytes(ResourceRoot.Models(dataRoot))
+        });
+    }
+
+    private void SaveResourceRoot(string? root)
+    {
+        try
+        {
+            var applied = ResourceRoot.Save(dataRoot, root);
+            if (!DataRoot.IsWritable(applied))
+            {
+                Send("settings.error", new { message = $"这个目录不可写：{applied}" });
+                return;
+            }
+            PrototypeLog.Write($"Resource root set to {applied}");
+            Send("settings.saved", new { message = "资源目录已更新。新下载会放到这里，已经下好的文件需要重启后从新位置读取。" });
+            SendResourceState();
+        }
+        catch (Exception exception)
+        {
+            Send("settings.error", new { message = "无法保存资源目录：" + exception.Message });
+        }
+    }
+
+    private void OpenResourceRoot()
+    {
+        try
+        {
+            var root = ResourceRoot.Resolve(dataRoot);
+            Directory.CreateDirectory(root);
+            Process.Start(new ProcessStartInfo(root) { UseShellExecute = true });
+        }
+        catch (Exception exception)
+        {
+            Send("settings.error", new { message = "无法打开资源目录：" + exception.Message });
+        }
+    }
+
+    private static long FolderBytes(string dir)
+    {
+        try
+        {
+            if (!Directory.Exists(dir)) return 0;
+            return new DirectoryInfo(dir)
+                .EnumerateFiles("*", SearchOption.AllDirectories)
+                .Sum(file => file.Length);
+        }
+        catch
+        {
+            return 0;
+        }
+    }
 
     private object CatalogPayload() => new
     {

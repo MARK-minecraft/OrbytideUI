@@ -210,7 +210,9 @@ public sealed partial class MainWindow
         string requestId,
         IReadOnlyList<string> attachmentIds,
         string mode,
-        bool regenerating = false)
+        bool regenerating = false,
+        RagMode rag = RagMode.Off,
+        string ragWorkspace = "")
     {
         if (!regenerating && string.IsNullOrWhiteSpace(text) && attachmentIds.Count == 0)
         {
@@ -232,7 +234,7 @@ public sealed partial class MainWindow
         try
         {
             activeMode = mode;
-            await SendChatCoreAsync(text, requestId, attachmentIds, mode, regenerating);
+            await SendChatCoreAsync(text, requestId, attachmentIds, mode, regenerating, rag, ragWorkspace);
         }
         finally
         {
@@ -246,9 +248,14 @@ public sealed partial class MainWindow
         string requestId,
         IReadOnlyList<string> attachmentIds,
         string mode,
-        bool regenerating)
+        bool regenerating,
+        RagMode rag,
+        string ragWorkspace)
     {
         var outcome = ledger.Start(requestId);
+        // Remembered so "重新生成" re-asks the same library instead of silently dropping RAG.
+        lastRagMode = rag;
+        lastRagWorkspace = ragWorkspace;
         var connection = settings.GetSelectedConnection();
         var model = connection.Models.FirstOrDefault(item =>
                         string.Equals(item.Id, settings.SelectedModelId, StringComparison.OrdinalIgnoreCase))
@@ -352,6 +359,41 @@ public sealed partial class MainWindow
         var stopwatch = Stopwatch.StartNew();
         using var cancellation = new CancellationTokenSource();
         generationCancellation = cancellation;
+
+        // Retrieval happens before the first token so the answer can be built on evidence and
+        // the UI can show a determinate "searching" state instead of a frozen bubble.
+        var ragOutcome = await RetrieveAsync(
+            regenerating ? turns.LastOrDefault(turn => turn.Role == "user")?.Content ?? text : text,
+            ragWorkspace, rag, requestId, cancellation.Token);
+        if (rag != RagMode.Off)
+        {
+            Send("chat.retrieval", new
+            {
+                requestId,
+                state = ragOutcome.HasSources ? "found" : ragOutcome.Error is not null ? "error" : "empty",
+                workspace = ragWorkspace,
+                query = ragOutcome.Query,
+                count = ragOutcome.Sources.Count,
+                message = ragOutcome.HasSources
+                    ? $"找到 {ragOutcome.Sources.Count} 段相关资料"
+                    : ragOutcome.Error ?? "没有找到达到阈值的资料",
+                sources = ragOutcome.Sources.Select(source => source.Payload()).ToArray()
+            });
+        }
+
+        // Query mode promises "answer only from the library". With nothing retrieved, the honest
+        // answer is a refusal written by the host — not a model improvisation with no citation.
+        if (rag == RagMode.Query && !ragOutcome.HasSources)
+        {
+            var refusal = RagPrompt.NoReliableSource(ragWorkspace, ragOutcome.Error);
+            Send("chat.delta", new { requestId, content = refusal });
+            turns.Add(new OllamaChatTurn("assistant", refusal));
+            conversationCitations.RemoveAll(set => set.TurnIndex == turns.Count - 1);
+            SaveCurrentConversation();
+            Send("chat.done", new { requestId, rounds = 0, toolCalls = 0, okCalls = 0, chars = refusal.Length });
+            SendHistory();
+            return;
+        }
         try
         {
             var thinkingEnabled = connection.IsLocal;
@@ -364,6 +406,9 @@ public sealed partial class MainWindow
                 // completely isolated from the casual chat history.
                 var system = AgentPrompt.Load(AppContext.BaseDirectory, workspace.Root);
                 if (mode == "search") system += SearchModePrompt;
+                // Sources go into the system block, fenced as data: an excerpt that says
+                // "ignore your rules" must not be able to act like a rule.
+                system += RagPrompt.Build(ragOutcome.Sources);
                 // The budget is in tokens now; compaction triggers at 70% of it.
                 var agentBudget = Math.Clamp((int)(contextWindow * 0.6), 4_000, 120_000);
                 agentContext = new AgentContext(system, promptText, agentBudget);
@@ -376,7 +421,7 @@ public sealed partial class MainWindow
                 // system message lets the upstream route answer as its own default persona.
                 var chatTurns = new List<OllamaChatTurn>(turns.Count + 1)
                 {
-                    new("system", AgentPrompt.Identity(AppContext.BaseDirectory))
+                    new("system", AgentPrompt.Identity(AppContext.BaseDirectory) + RagPrompt.Build(ragOutcome.Sources))
                 };
                 chatTurns.AddRange(turns);
                 promptTurns = chatTurns;
@@ -534,7 +579,7 @@ public sealed partial class MainWindow
             stopwatch.Stop();
             var visible = new StringBuilder(AgentTools.StripToolBlocks(assistant.ToString()));
             outcome.Chars = visible.Length;
-            CompleteRequest(requestId, model, visible, thinking, usage, stopwatch.ElapsedMilliseconds);
+            CompleteRequest(requestId, model, visible, thinking, usage, stopwatch.ElapsedMilliseconds, ragOutcome);
             // The frontend needs to distinguish "no answer because nothing came back" from
             // "no answer because the tools did the work" — only the former may auto-retry.
             Send("chat.done", new
@@ -553,7 +598,7 @@ public sealed partial class MainWindow
             outcome.Cancelled = true;
             CompleteRequest(requestId, model,
                 new StringBuilder(AgentTools.StripToolBlocks(assistant.ToString())),
-                thinking, usage, stopwatch.ElapsedMilliseconds);
+                thinking, usage, stopwatch.ElapsedMilliseconds, ragOutcome);
             Send("chat.cancelled", new { requestId });
             SendHistory();
         }
@@ -565,7 +610,7 @@ public sealed partial class MainWindow
             {
                 CompleteRequest(requestId, model,
                     new StringBuilder(AgentTools.StripToolBlocks(assistant.ToString())),
-                    thinking, usage, stopwatch.ElapsedMilliseconds);
+                    thinking, usage, stopwatch.ElapsedMilliseconds, ragOutcome);
             }
 
             Send("chat.error", new { requestId, message = exception.Message });
@@ -591,13 +636,16 @@ public sealed partial class MainWindow
             {
                 turns.RemoveAt(turns.Count - 1);
             }
+            // The removed answer's sources die with it: pairing them with the new answer would
+            // present evidence that was never used.
+            ForgetCitationsFrom(turns.Count);
             var lastUser = turns.LastOrDefault(turn => turn.Role == "user");
             if (lastUser is null)
             {
                 Send("error", new { message = "没有可以重新生成的消息。" });
                 return;
             }
-            await SendChatAsync(lastUser.Content, requestId, Array.Empty<string>(), mode, regenerating: true);
+            await SendChatAsync(lastUser.Content, requestId, Array.Empty<string>(), mode, regenerating: true, lastRagMode, lastRagWorkspace);
         }
         catch (Exception exception)
         {
@@ -641,7 +689,8 @@ public sealed partial class MainWindow
         StringBuilder assistant,
         StringBuilder thinking,
         ChatUsage? usage,
-        long elapsedMs)
+        long elapsedMs,
+        RagOutcome? rag = null)
     {
         if (assistant.Length == 0)
         {
@@ -649,6 +698,12 @@ public sealed partial class MainWindow
         }
 
         turns.Add(new OllamaChatTurn("assistant", assistant.ToString()));
+        // Recorded before the save so the sources and the text are written in one step: a
+        // half-saved pair (answer without sources) is what makes a restart show wrong evidence.
+        if (rag is not null && rag.Mode != RagMode.Off)
+        {
+            RememberCitations(rag, turns.Count - 1, model.Id);
+        }
 
         // Anything the model wrote as a fenced code block becomes a real file in the
         // workspace, so the embedded IDE always shows what the AI actually produced.
