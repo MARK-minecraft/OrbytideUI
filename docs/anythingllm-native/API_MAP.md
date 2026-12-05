@@ -229,8 +229,9 @@ GET  /accepts                 支持的类型探测
 
 | 编号 | 文件 | 原因 | 移除条件 | 阶段 |
 |---|---|---|---|---|
-| P-001 | `server/utils/boot/index.js` | `app.listen(port)` 未绑定 host，需 `127.0.0.1` | 上游支持 `SERVER_HOST` | 03 |
-| P-002 | `server/index.js` | `NODE_ENV=production` 托管 `public` 并回退 `MetaGenerator`，headless 需跳过 | 上游提供 headless 开关 | 03 |
-| P-003 | `server/endpoints/agentFlows.js` | `POST /agent-flows/:uuid/run` 被注释，若 12 阶段需要手动运行 | 上游恢复该路由 | 12 |
+| P-001 | `server/utils/boot/index.js`、`collector/index.js` | 上游未绑定 host，需 `127.0.0.1` | 上游支持 host 配置 | 02（已应用） |
+| P-002 | `server/index.js` | `NODE_ENV=production` 托管 `public` 并回退 `MetaGenerator`，headless 需跳过 | 上游提供 headless 开关 | 02（已应用） |
+| P-003 | `server/endpoints/agentFlows.js` | `POST /agent-flows/:uuid/run` 被注释，若 12 阶段需要手动运行 | 上游恢复该路由 | 12（未实施） |
+| P-004 | `collector/package.json`、`collector/yarn.lock` | `#main` Git 依赖每次安装都执行 `git ls-remote`；改为同一提交的不可变 codeload tarball + SHA-1/SHA-512 | 上游改用不可变 tarball 或发布同源码 npm 包 | 02（已应用） |
 
-补丁以 `patches/*.patch` 形式存放，`tools/apply-patches.ps1` 幂等应用并检测漂移（记录原文件 SHA-256）。
+补丁以 `services/anythingllm/patches/*.patch` 形式存放；`refresh.ps1 -Reference <path> -ApplyPatches` 重新复制后按文件名顺序应用，`UPSTREAM.json` 记录当前源码树 SHA-256。

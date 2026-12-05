@@ -25,7 +25,7 @@ internal sealed class AnythingManager : IDisposable
     private const string ReadyFlag = "ready.flag";
 
     private readonly string dataRoot;
-    private readonly string repoRoot;
+    private readonly string serviceRoot;
     private readonly string serverRoot;
     private readonly string logPath;
     private readonly ProcessJob job = ChildProcesses.Create();
@@ -36,11 +36,11 @@ internal sealed class AnythingManager : IDisposable
     private string apiKey = string.Empty;
     private bool disposed;
 
-    public AnythingManager(string dataRoot, string repoRoot, byte[]? profileKey = null)
+    public AnythingManager(string dataRoot, string serviceRoot, byte[]? profileKey = null)
     {
-        this.repoRoot = repoRoot;
+        this.serviceRoot = serviceRoot;
         this.profileKey = profileKey;
-        serverRoot = Path.Combine(repoRoot, "server");
+        serverRoot = Path.Combine(serviceRoot, "server");
         // A hung predecessor may hold %LOCALAPPDATA%\OrbytideUI\ hostage. If the shared
         // data root is not writable, fall back to a folder next to this exe so a fresh
         // launch can still construct the manager and show a window.
@@ -202,7 +202,7 @@ internal sealed class AnythingManager : IDisposable
     {
         var roots = new List<string?>
         {
-            Path.Combine(repoRoot, "node.exe"),
+            Path.Combine(serviceRoot, "node.exe"),
             Path.Combine(AppContext.BaseDirectory, "node.exe"),
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "nodejs", "node.exe"),
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "nodejs", "node.exe"),

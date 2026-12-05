@@ -90,7 +90,7 @@ public sealed partial class MainWindow : System.Windows.Window
         ide.StateChanged += () => Post("ide.state", ide.StatusPayload());
         anything = new AnythingManager(
             KnowledgeRoot(dataRoot),
-            FindAnythingRepository());
+            FindAnythingServiceRoot());
         proxyStore = new ProxyStore(dataRoot);
         proxyConfig = proxyStore.Load();
         // A previous hard kill could have left the user's system proxy pointing at a dead port.
@@ -331,16 +331,28 @@ public sealed partial class MainWindow : System.Windows.Window
     }
 
     /// <summary>Locates the bundled AnythingLLM repository next to the source tree.</summary>
-    private static string FindAnythingRepository()
+    /// <summary>
+    /// Locates the knowledge engine. The repository carries it at services/anythingllm and a
+    /// published build puts the same folder beside the exe. The old anything-llm-master
+    /// checkout is only a development fallback, never a requirement.
+    /// </summary>
+    private static string FindAnythingServiceRoot()
     {
         var baseDir = AppContext.BaseDirectory;
+        var bundled = Path.Combine(baseDir, "services", "anythingllm");
+        if (File.Exists(Path.Combine(bundled, "server", "package.json"))) return bundled;
+
         for (var dir = new DirectoryInfo(baseDir); dir is not null; dir = dir.Parent)
         {
-            var candidate = Path.Combine(dir.FullName, "anything-llm-master", "server");
-            if (File.Exists(Path.Combine(candidate, "package.json")))
-                return Path.GetDirectoryName(candidate)!;
+            var candidate = Path.Combine(dir.FullName, "services", "anythingllm");
+            if (File.Exists(Path.Combine(candidate, "server", "package.json"))) return candidate;
         }
-        return Path.Combine(baseDir, "anything-llm-master");
+        for (var dir = new DirectoryInfo(baseDir); dir is not null; dir = dir.Parent)
+        {
+            var reference = Path.Combine(dir.FullName, "anything-llm-master");
+            if (File.Exists(Path.Combine(reference, "server", "package.json"))) return reference;
+        }
+        return bundled;
     }
 
     private async void MainWindow_Loaded(object sender, RoutedEventArgs args)

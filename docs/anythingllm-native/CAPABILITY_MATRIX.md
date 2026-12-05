@@ -1,7 +1,21 @@
 # AnythingLLM 能力矩阵（1.20.0 → OrbytideUI 原生整合）
 
-状态：01 审计产出，2026-12-05。基准：`anything-llm-master` 快照 + `desktop@47c29be`。
+状态：01 审计产出，2026-12-05；02 已交付内置引擎与补丁（见下方"02 交付状态"）。基准：`anything-llm-master` 快照 + `desktop@e3fec7c`。
 本表是交付追踪的唯一清单：每行必须有"决策 + 阶段"，不允许出现"其他"。
+
+## 02 交付状态（2026-12-05）
+
+内置引擎已落 `desktop/services/anythingllm/`（server 560 + collector 67 文件，源码树 SHA-256 记录在 `UPSTREAM.json`），三个补丁已应用并通过 `tools/smoke-headless.ps1` 实测：
+
+| 项 | 实测结果 | 宿主侧状态 |
+|---|---|---|
+| 服务绑定（P-001） | server 与 collector 均只监听 `127.0.0.1` | 未接线：`AnythingManager` 尚未设置 `SERVER_HOST`/`COLLECTOR_HOST`（03） |
+| 静态前端托管（P-002） | `HEADLESS=true` 下 `GET /` 返回 404 | 未接线：宿主尚未设置 `HEADLESS`（03） |
+| Swagger UI | `DISABLE_SWAGGER_DOCS=true` 下 `/api/docs/` 返回 404 | 未接线（03） |
+| 数据库初始化 | `prisma migrate deploy` 40 条迁移 + seed 成功 | 未接线：仍依赖 `server/storage/anythingllm.db` 硬编码路径（03） |
+| 依赖可复现 | `yarn install --frozen-lockfile --production --ignore-scripts` + `prisma generate` 成功 | 已可重复执行 |
+
+结论：补丁本身已验证有效，但**产品运行时仍会暴露 0.0.0.0 并托管空首页**，直到 03 把环境变量与双进程托管接上。下表"现状"列描述的仍是当前产品行为。
 
 ## 统计
 
@@ -131,9 +145,9 @@
 | 浏览器扩展 | `/api/browser-extension/*` 17 条 | 无 | 不适用 | — |
 | Web Push | `/api/web-push/*` 2 条 | 无 | 不适用 | — |
 | 主题色板 | `GET /api/system/theme-palettes` | 无 | 不适用（自有设计系统） | — |
-| 服务绑定 | `app.listen(port)` 未指定 host（`utils/boot/index.js:68`） | 监听 0.0.0.0 | 风险：必须打补丁绑 127.0.0.1 | 03 |
-| 遥测 | `setupTelemetry()`（`boot/index.js:72`） | 未知（未设 `DISABLE_TELEMETRY`） | 风险：默认关闭并验证 | 17 |
-| 静态前端托管 | `NODE_ENV!=="development"` 时托管 `server/public` 并回退 `MetaGenerator` | 会返回无资源 index | 风险：headless 模式跳过 + 永不导航 | 03 |
+| 服务绑定 | `app.listen(port)` 未指定 host（`utils/boot/index.js:68`） | 监听 0.0.0.0（补丁 P-001 已内置并实测只绑环回，宿主未接线） | 风险：03 必须设 `SERVER_HOST`/`COLLECTOR_HOST=127.0.0.1` | 03 |
+| 遥测 | `setupTelemetry()`（`boot/index.js:72`） | 未知（未设 `DISABLE_TELEMETRY`；冒烟已设但未抓包验证） | 风险：默认关闭并验证 | 17 |
+| 静态前端托管 | `NODE_ENV!=="development"` 时托管 `server/public` 并回退 `MetaGenerator` | 会返回无资源 index（补丁 P-002 已内置并实测 `GET /` 404，宿主未接线） | 风险：headless 模式跳过 + 永不导航 | 03 |
 | 调试路由 | `NODE_ENV=development` 打开 `/api/v/:command` | 未启用 | 风险：生产永不开 development | 03 |
 
 ## 追踪规则

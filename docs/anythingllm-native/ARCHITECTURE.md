@@ -129,12 +129,14 @@
 
 ### ADR-0006 上游补丁策略
 - 允许的补丁类型：初始化顺序、host 绑定、headless 跳过静态托管、collector 必需字段。
-- 形式：`patches/*.patch` + `tools/apply-patches.ps1`，可重复应用、可检测漂移（上游文件哈希表）。
+- 形式：`patches/*.patch` + `services/anythingllm/refresh.ps1`，可重复应用、可检测漂移（`git apply --reverse --check` + `UPSTREAM.json` 的源码树 SHA-256）。
+- 02 已落地的补丁：P-001（环回绑定）、P-002（headless 跳过静态托管）、P-004（`epub2` 锁定不可变源码包）。P-003（Flows 手动运行）留到 12。
 - 禁止：改业务逻辑、改检索算法、改数据库 schema。
 - 每处补丁必须在 `API_MAP.md` 的"补丁清单"登记：文件、原因、上游 issue、移除条件。
 
 ### ADR-0007 数据目录与迁移
 - 决策：`<dataRoot>/anything/{storage,documents,lancedb,models,env,anything-key.json,logs}`；`server/storage` 通过 `STORAGE_DIR` 等价配置重定向（若上游仅支持相对路径，则用目录联接 junction，见 03 阶段实测）。
+- **02 实测修正**：`STORAGE_DIR` 只影响运行时的文档/向量/模型路径，**不影响 Prisma 数据库**——`server/prisma/schema.prisma` 把 `url` 硬编码为 `file:../storage/anythingllm.db`，`prisma migrate deploy` 始终写 `server/storage/`。因此 03 必须二选一：接受"server 目录可写"，或把 schema 的 `url` 改成读 env（后者属于补丁，须登记）。
 - 迁移：16 阶段提供"从旧 AnythingLLM 安装导入"，只读旧 `storage/`，复制后校验 `vector-count` 与文档数一致才切换。
 - 备份：导出 `anything/` + `sessions/` + `chat-settings.json`，不含密钥明文。
 

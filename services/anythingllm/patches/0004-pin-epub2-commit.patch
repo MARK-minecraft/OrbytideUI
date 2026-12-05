@@ -1,0 +1,30 @@
+diff --git C:/Users/xb111/Desktop/OrbytideUI_Source/anything-llm-master/collector/package.json C:/Users/xb111/Desktop/OrbytideUI_Source/desktop/services/anythingllm/collector/package.json
+index 03a0875..c2c8d60 100644
+--- a/services/anythingllm/collector/package.json
++++ b/services/anythingllm/collector/package.json
+@@ -21,7 +21,7 @@
+     "body-parser": "^1.20.3",
+     "cors": "^2.8.5",
+     "dotenv": "^16.0.3",
+-    "epub2": "git+https://github.com/Mintplex-Labs/epub2-static.git#main",
++    "epub2": "https://codeload.github.com/Mintplex-Labs/epub2-static/tar.gz/eb0a45cd41ac1a5b4c97766e9935d97583104d35",
+     "express": "^4.21.2",
+     "fix-path": "^4.0.0",
+     "html-to-text": "^9.0.5",
+diff --git C:/Users/xb111/Desktop/OrbytideUI_Source/anything-llm-master/collector/yarn.lock C:/Users/xb111/Desktop/OrbytideUI_Source/desktop/services/anythingllm/collector/yarn.lock
+index 9d08c9d..69e3c69 100644
+--- a/services/anythingllm/collector/yarn.lock
++++ b/services/anythingllm/collector/yarn.lock
+@@ -1440,9 +1440,10 @@ entities@^4.2.0, entities@^4.4.0:
+   resolved "https://registry.yarnpkg.com/entities/-/entities-4.5.0.tgz#5d268ea5e7113ec74c4d033b79ea5a35a488fb48"
+   integrity sha512-V0hjH4dGPh9Ao5p0MoRY6BVqtwCjhz6vI5LT8AJ55H+4g9/4vbHx1I54fS0XuclLhDHArPQCiMjDxjaL8fPxhw==
+ 
+-"epub2@git+https://github.com/Mintplex-Labs/epub2-static.git#main":
++"epub2@https://codeload.github.com/Mintplex-Labs/epub2-static/tar.gz/eb0a45cd41ac1a5b4c97766e9935d97583104d35":
+   version "3.0.2"
+-  resolved "git+https://github.com/Mintplex-Labs/epub2-static.git#eb0a45cd41ac1a5b4c97766e9935d97583104d35"
++  resolved "https://codeload.github.com/Mintplex-Labs/epub2-static/tar.gz/eb0a45cd41ac1a5b4c97766e9935d97583104d35#4b0a1805e4759eea02bbc58c66c9ccdc8206d82b"
++  integrity sha512-VIvgcxGWyUGkKlxPepKH3kEsDBvP0MOuKWlwp7xkwrHsWCmsgqV5Pwesagaq3pz1msUNzZsCcRvTQhaQuBa+2g==
+   dependencies:
+     adm-zip "^0.5.10"
+     array-hyper-unique "^2.1.4"

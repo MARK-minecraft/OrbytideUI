@@ -25,7 +25,7 @@ AGPL 的核心义务是「拿到二进制的人也能拿到源码」。分发这
 | WebView2 SDK（`Microsoft.Web.WebView2.*.dll`） | 1.0.3179.45 | Microsoft 三条款式许可 | `webview2/LICENSE.txt`、`webview2/NOTICE.txt` |
 | Node.js（`node.exe`） | 22.22.2 | MIT（含其捆绑组件声明） | `node/LICENSE` |
 | sing-box（`singbox\sing-box.exe`、`libcronet.dll`） | 1.14.x | GPL-3.0 及附加条款 | `sing-box/LICENSE.txt`、`GPL-3.0.txt` |
-| AnythingLLM（`anything-llm-master\server`） | 随源码树 | MIT | `anythingllm/LICENSE` |
+| AnythingLLM 无头引擎（`services\anythingllm\server`、`collector`） | 1.20.0（源码内置） | MIT | `anythingllm/LICENSE` |
 | Microsoft.Data.Sqlite | 8.0.11 | MIT | `dotnet-runtime/LICENSE.txt`（同为 .NET Foundation 版权行） |
 | SQLitePCLRaw（`e_sqlite3`） | 2.1.6 | Apache-2.0 | `Apache-2.0.txt` |
 | UglyToad.PdfPig | 1.7.0-custom-5 | Apache-2.0 | `Apache-2.0.txt` |

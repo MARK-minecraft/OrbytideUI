@@ -1,0 +1,16 @@
+diff --git ../../../anything-llm-master/server/index.js server/index.js
+index cb5de4c..5c85fa5 100644
+--- a/services/anythingllm/server/index.js
++++ b/services/anythingllm/server/index.js
+@@ -129,7 +129,10 @@ embeddedEndpoints(apiRouter);
+ // Externally facing browser extension endpoints
+ browserExtensionEndpoints(apiRouter);
+ 
+-if (process.env.NODE_ENV !== "development") {
++// orbytide patch P-002: the desktop build ships no frontend, so serving `public` and the
++// MetaGenerator fallback would only hand out an empty page (or 500 later in the request).
++// HEADLESS=true keeps every API route and drops the static/UI surface entirely.
++if (process.env.NODE_ENV !== "development" && process.env.HEADLESS !== "true") {
+   const { MetaGenerator } = require("./utils/boot/MetaGenerator");
+   const IndexPage = new MetaGenerator();
+ 

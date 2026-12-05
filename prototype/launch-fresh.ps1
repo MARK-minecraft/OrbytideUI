@@ -119,6 +119,16 @@ else {
     }
 }
 
+# The knowledge engine is not a .NET content item: its production node_modules tree is prepared
+# separately and can be large. Mirror the prepared runtime, never its databases or secrets.
+$engine = Join-Path (Split-Path -Parent $root) 'services\anythingllm'
+if (Test-Path $engine) {
+    Write-Host '  copying the prepared AnythingLLM engine'
+    $engineTarget = Join-Path $target 'services\anythingllm'
+    robocopy $engine $engineTarget /E /XD .build storage public hotdir /XF .env .env.* /R:1 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null
+    if ($LASTEXITCODE -ge 8) { throw "copying the AnythingLLM engine failed with code $LASTEXITCODE" }
+}
+
 # Each folder gets its own WebView2 profile (the app binds it to the exe directory).
 New-Item -ItemType Directory -Path (Join-Path $target 'webview2-profile') -Force | Out-Null
 

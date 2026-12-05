@@ -1,0 +1,88 @@
+{
+  "component": "anythingllm-headless",
+  "upstream": {
+    "name": "AnythingLLM",
+    "url": "https://github.com/Mintplex-Labs/anything-llm",
+    "packageVersion": "1.20.0",
+    "commit": "unknown",
+    "tag": "unknown",
+    "commitNote": "The reference snapshot has no .git directory, so no commit or tag can be proven. Do not fill this in by guessing.",
+    "license": "MIT",
+    "copyright": "Mintplex Labs Inc."
+  },
+  "vendoredAt": "2026-12-05",
+  "vendoredFrom": "dev machine snapshot: ../../anything-llm-master (reference only; the repo does not need it at runtime)",
+  "runtime": {
+    "node": ">=18.12.1 (upstream engines field)",
+    "packageManager": "yarn 1.x (yarn.lock v1)",
+    "processes": ["server", "collector"]
+  },
+  "contents": {
+    "server": {
+      "files": 560,
+      "treeSha256": "3d46c1ae6221511641d0e11d8759dc3667a27d4cfdeeb89cd882d2c60625ed4a"
+    },
+    "collector": {
+      "files": 67,
+      "treeSha256": "ef7c50da893abaa57760553e5de7a381e7385a67dc92e861b1cdc4aa22d17bcb"
+    },
+    "all": {
+      "files": 627,
+      "treeSha256": "7c51f38f47724f9dc898069b0222a6966dea727f4336dc99a23da10a6262c700",
+      "hashRule": "sha256 over sorted 'relative/path\\0sha256(content)\\n' for source files under server/ and collector/, excluding node_modules, storage, public, hotdir, __tests__ and any .env (the engine writes server/.env with SIG_KEY/SIG_SALT on first boot); patches and repository scripts are not inputs"
+    }
+  },
+  "excluded": [
+    "frontend/ (never built, never shipped)",
+    "server/public/ (would serve the AnythingLLM web UI)",
+    "server/node_modules/, collector/node_modules/ (installed by prepare.ps1, gitignored)",
+    "server/storage/, collector/storage/ (database, documents, vector cache)",
+    "collector/hotdir/ (drop folder)",
+    "__tests__/ (upstream tests are not part of this build)",
+    ".env, .env.* (contains secrets and machine paths; server/.env is also written by the engine at runtime)",
+    "models/, logs/, generated images"
+  ],
+  "patches": [
+    {
+      "id": "P-001",
+      "files": [
+        "server/utils/boot/index.js",
+        "collector/index.js"
+      ],
+      "summary": "Listen on 127.0.0.1 instead of every interface; SERVER_HOST / COLLECTOR_HOST can override.",
+      "reason": "Desktop app must not expose the API, the document store or the parser to the LAN.",
+      "removal": "Upstream honours a host env var, or binds loopback when NODE_ENV=production.",
+      "diff": "patches/0001-bind-loopback.patch"
+    },
+    {
+      "id": "P-002",
+      "file": "server/index.js",
+      "summary": "Skip the public/ static mount and the MetaGenerator fallback when HEADLESS=true.",
+      "reason": "No frontend is shipped; without this, GET / returns an empty shell.",
+      "removal": "Upstream provides a headless switch.",
+      "diff": "patches/0002-headless-no-ui.patch"
+    },
+    {
+      "id": "P-004",
+      "files": [
+        "collector/package.json",
+        "collector/yarn.lock"
+      ],
+      "summary": "Resolve epub2 from the immutable codeload tarball for commit eb0a45cd41ac1a5b4c97766e9935d97583104d35, with SHA-1 and SHA-512 locked.",
+      "reason": "The upstream #main Git dependency requires git ls-remote on every install; the exact source is unchanged but the tarball is reproducible and does not depend on GitHub Git protocol access.",
+      "removal": "Upstream pins the dependency to an immutable tarball or publishes the same source to npm.",
+      "diff": "patches/0004-pin-epub2-commit.patch"
+    }
+  ],
+  "regenerate": [
+    "1. Point REFERENCE at a clean 1.20.0 source tree.",
+    "2. Run refresh.ps1 -Reference REFERENCE -ApplyPatches to re-copy server/ and collector/ with the exclusion list above, then apply patches/*.patch in filename order from the repo root.",
+    "3. Recompute the tree hashes and update this file if the upstream version changed.",
+    "4. Run prepare.ps1, then tools/smoke-headless.ps1."
+  ],
+  "knownGaps": [
+    "Prisma keeps its database at server/storage/anythingllm.db because schema.prisma hardcodes the path. Relocating it to the user data root is phase 03 work; until then server/ must be writable.",
+    "The engine writes server/.env on first boot (SIG_KEY, SIG_SALT, ports, STORAGE_DIR). dotenv does not override variables already present in the process environment, but a stale file left by an earlier run will be picked up when the host does not set them. Phase 03 must either delete it or set every variable explicitly.",
+    "node_modules, Prisma engines and node.exe are never committed."
+  ]
+}

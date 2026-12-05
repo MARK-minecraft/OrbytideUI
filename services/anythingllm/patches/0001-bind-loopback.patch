@@ -1,0 +1,57 @@
+diff --git ../../../anything-llm-master/server/utils/boot/index.js server/utils/boot/index.js
+index fd6afe0..6b845a5 100644
+--- a/services/anythingllm/server/utils/boot/index.js
++++ b/services/anythingllm/server/utils/boot/index.js
+@@ -9,6 +9,11 @@ const migrateWebBrowsingToDefault = require("./migrateWebBrowsingToDefault");
+ const { PushNotifications } = require("../PushNotifications");
+ const { TelegramBotService } = require("../telegramBot");
+ 
++// orbytide patch P-001: upstream calls listen(port) with no host, which binds every
++// interface and exposes the API on the LAN. A desktop app must stay on loopback.
++// SERVER_HOST exists only so a container can opt back into 0.0.0.0.
++const SERVER_HOST = process.env.SERVER_HOST || "127.0.0.1";
++
+ // Testing SSL? You can make a self signed certificate and point the ENVs to that location
+ // make a directory in server called 'sslcert' - cd into it
+ // - openssl genrsa -aes256 -passout pass:gsahdg -out server.pass.key 4096
+@@ -31,7 +36,7 @@ function bootSSL(app, port = 3001) {
+     const server = https.createServer(credentials, app);
+ 
+     server
+-      .listen(port, async () => {
++      .listen(port, SERVER_HOST, async () => {
+         await migrateWebBrowsingToDefault(); // must run before markOnboarded() so a fresh instance is not mistaken for an existing one.
+         await markOnboarded();
+         await setupTelemetry();
+@@ -65,7 +70,7 @@ function bootHTTP(app, port = 3001) {
+   if (!app) throw new Error('No "app" defined - crashing!');
+ 
+   app
+-    .listen(port, async () => {
++    .listen(port, SERVER_HOST, async () => {
+       await migrateWebBrowsingToDefault(); // must run before markOnboarded() so a fresh instance is not mistaken for an existing one.
+       await markOnboarded();
+       await setupTelemetry();
+diff --git ../../../anything-llm-master/collector/index.js collector/index.js
+index 8f2d701..e8f3c8b 100644
+--- a/services/anythingllm/collector/index.js
++++ b/services/anythingllm/collector/index.js
+@@ -20,6 +20,9 @@ const { httpLogger } = require("./middleware/httpLogger");
+ const app = express();
+ const FILE_LIMIT = "3GB";
+ const COLLECTOR_PORT = getCollectorPort();
++// orbytide patch P-001: same reason as the server - a desktop build must not accept
++// document uploads from the LAN. COLLECTOR_HOST exists only for container use.
++const COLLECTOR_HOST = process.env.COLLECTOR_HOST || "127.0.0.1";
+ 
+ // Only log HTTP requests in development mode and if the ENABLE_HTTP_LOGGER environment variable is set to true
+ if (
+@@ -223,7 +226,7 @@ app.all("*", function (_, response) {
+ });
+ 
+ app
+-  .listen(COLLECTOR_PORT, async () => {
++  .listen(COLLECTOR_PORT, COLLECTOR_HOST, async () => {
+     await wipeCollectorStorage();
+     console.log(`Document processor app listening on port ${COLLECTOR_PORT}`);
+   })

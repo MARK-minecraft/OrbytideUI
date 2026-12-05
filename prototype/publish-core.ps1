@@ -29,6 +29,19 @@ if (-not (Test-Path (Join-Path $full 'OrbytideUI.exe'))) {
     throw "No published app in $full"
 }
 
+# The knowledge engine ships beside the exe as services/anythingllm. Its node_modules is
+# produced by services/anythingllm/prepare.ps1 and is copied as-is; runtime state
+# (database, documents, hotdir, build markers) is left behind.
+$engine = Join-Path (Split-Path -Parent $root) 'services\anythingllm'
+if (Test-Path $engine) {
+    Write-Host 'Copying the AnythingLLM engine...'
+    $engineTarget = Join-Path $full 'services\anythingllm'
+    & robocopy $engine $engineTarget /E /XD .build storage public hotdir /XF .env .env.* /NFL /NDL /NJH /NJS /NP /R:1 /W:1 | Out-Null
+    if ($LASTEXITCODE -ge 8) { throw "copying the engine failed with exit code $LASTEXITCODE" }
+} else {
+    Write-Host 'No services/anythingllm in the repo; published build has no knowledge engine.'
+}
+
 # /MIR makes core an exact mirror of fresh-build; the two proxy binaries are left out.
 # robocopy uses 0-7 for success, 8+ for failure.
 & robocopy $full $core /MIR /XD webview2-profile /XF sing-box.exe libcronet.dll /NFL /NDL /NJH /NP /R:1 /W:1 | Out-Null

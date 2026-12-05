@@ -1,11 +1,13 @@
 # 工作区里的参考项目
 
-这些目录与 `desktop\` 平级，**不随 exe 发布**，只是构建与移植时的参考源码。它们各自带着自己的许可证文件，因此本目录只做索引，不重复拷贝全文——唯一例外是 AnythingLLM，它的 server 会被主程序当作本地知识库后端拉起来，属于运行时依赖，全文放在 `anythingllm/`。
+这些目录与 `desktop\` 平级，**不随 exe 发布**，只是构建与移植时的参考源码。它们各自带着自己的许可证文件，因此本目录只做索引，不重复拷贝全文。
+
+AnythingLLM 是唯一的例外，并且已经从"参考"变成"内置组件"：它的 server 与 collector 源码现在放在仓库的 `services\anythingllm\`（版本 1.20.0，含本地补丁清单），随发行物一起提供，运行时不再依赖外层的 `anything-llm-master\`。因此它的 MIT 全文放在 `anythingllm/LICENSE`，来源与补丁记录在 `services\anythingllm\UPSTREAM.json`。
 
 | 目录 | 是什么 | 许可证 | 上游许可文件 |
 | --- | --- | --- | --- |
 | 仓库根（`backend\`、`src\`、`static\` …） | Open WebUI，本工作区的底座 | Open WebUI License（BSD-3 派生 + 品牌条款），历史提交另按 MIT / BSD-3 分级 | `scripts\windows-portable\dist\LICENSE`、`LICENSE_HISTORY`、`LICENSE_NOTICE` |
-| `anything-llm-master\` | AnythingLLM 桌面版源码 | MIT（Mintplex Labs Inc.） | `anything-llm-master\LICENSE` |
+| `anything-llm-master\` | AnythingLLM 1.20.0 原始快照，仅用于比对与重新内置（运行时不读它） | MIT（Mintplex Labs Inc.） | `anything-llm-master\LICENSE` |
 | `sing-box-testing\` | sing-box 源码，用于比对节点与规则 | GPL-3.0（含附加条款） | `sing-box-testing\LICENSE` |
 | `vscodium.github.io-master\` | VSCodium 官网静态站，内置 IDE 页面的版式参考 | MIT（Tim O'Brien / t413 模板） | `vscodium.github.io-master\LICENSE.txt` |
 | `skills-main\` | Emil Kowalski 的 skills 合集，技能协议的写法参考 | MIT | `skills-main\LICENSE` |

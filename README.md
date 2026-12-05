@@ -16,15 +16,21 @@ desktop\
 │  └─ singbox\    sing-box 的许可与说明（二进制不入库）
 ├─ extensions\
 │  └─ proxy\      可选代理栈源码（sing-box / 配置 / 系统代理，仍编译进主程序）
+├─ services\
+│  └─ anythingllm\ 内置无头 AnythingLLM server + collector（源码/锁文件/补丁，不含前端）
 ├─ installer\     Inno Setup 脚本与编译入口
 └─ tools\         无头探针：Ipc / AgentTools / Session / Log / Proxy / Web / Instance，外加 IpcGen 与 run-tests.ps1
 ```
 
 ## 跑起来
 
-需要 .NET 8 SDK；发布是自包含的，运行端不需要装 .NET。
+需要 .NET 8 SDK；发布是自包含的，运行端不需要装 .NET。知识引擎首次准备还需要 Node 18.12.1+ 与 Yarn 1.x；它的依赖和 Prisma 引擎不进 Git。
 
 ```powershell
+Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force
+.\services\anythingllm\prepare.ps1              # 冻结安装 server/collector 生产依赖
+.\tools\smoke-headless.ps1                      # 临时数据 + 临时端口的无头冒烟
+
 dotnet build .\prototype\NativeAssistantPrototype.csproj
 dotnet run   --project .\prototype\NativeAssistantPrototype.csproj
 .\prototype\launch-fresh.ps1              # 发布到 publish\current 并启动
@@ -46,7 +52,7 @@ dotnet run   --project .\prototype\NativeAssistantPrototype.csproj
 | 上下文预算 | CJK 按 1 字≈1 token 计权；模型缺上下文元数据时显式标注「估算」；超阈值自动压缩，保留计划 / 改动文件 / 失败调用 |
 | 成本显示 | LiteLLM 价格表同步；未定价显示「未定价」，本机模型显示「本机」，真免费才显示 `$0` |
 | 本地代理 | 配置 sing-box、订阅导入、节点测延迟、系统代理开关 |
-| 知识库 | 本地 AnythingLLM 进程托管与上传 |
+| 知识库 | 仓库内置无头 AnythingLLM server/collector 源码与可复现准备脚本；现有面板仍只托管 server，双进程自动初始化在 03 落地 |
 | 内置工作区 | 无品牌 code-server / openvscode-server，可指向已解压目录 |
 | 可靠性 | 单实例 + 窗口唤醒、Job Object 回收子进程、四类异常落盘、启动自检（数据目录 / 桌面 / 文档 / 工作区） |
 

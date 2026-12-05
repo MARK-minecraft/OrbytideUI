@@ -30,6 +30,17 @@ tools/**/probe-*/
 # ------------------------------------------------------------------ npm debris
 node_modules/
 
+# ------------------------------------------------- bundled AnythingLLM engine
+# Source, lockfiles, patches and licences are committed. Everything below is created
+# by prepare.ps1 or by running the engine, and must never enter the index.
+services/anythingllm/.build/
+services/anythingllm/server/storage/
+services/anythingllm/server/public/
+services/anythingllm/collector/storage/
+services/anythingllm/collector/hotdir/
+services/anythingllm/**/.env
+services/anythingllm/**/.env.*
+
 # --------------------------------------------------------------- editor debris
 *.bak
 *.orig

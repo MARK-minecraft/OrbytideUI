@@ -17,3 +17,11 @@
 *.ico     binary
 *.dll     binary
 *.exe     binary
+
+# Vendored AnythingLLM engine. The upstream snapshot we copied is a Windows checkout, so
+# its files are CRLF. Pin that: UPSTREAM.json records SHA-256 over file bytes, and the
+# patches/*.patch context lines must match, so a Linux clone must not rewrite them to LF.
+services/anythingllm/server/**        text eol=crlf
+services/anythingllm/collector/**     text eol=crlf
+services/anythingllm/patches/*.patch  text eol=crlf
+services/anythingllm/LICENSE          text eol=crlf
