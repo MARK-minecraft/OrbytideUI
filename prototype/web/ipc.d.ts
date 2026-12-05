@@ -6,10 +6,18 @@ export type HostEvent =
   | "agent.prompt"
   | "agent.round"
   | "agent.tool"
+  | "anything.documents"
+  | "anything.documents.deleted"
+  | "anything.documents.duplicates"
+  | "anything.documents.imported"
+  | "anything.documents.members"
+  | "anything.documents.picked"
+  | "anything.documents.preview"
+  | "anything.documents.types"
+  | "anything.jobs"
   | "anything.notice"
   | "anything.search"
   | "anything.state"
-  | "anything.uploaded"
   | "anything.workspace"
   | "anything.workspace.deleted"
   | "anything.workspaces"
@@ -71,11 +79,30 @@ export type HostEvent =
 
 /** Every command the page may post to the host. */
 export type HostCommand =
+  | "anything.documents.createFolder"
+  | "anything.documents.delete"
+  | "anything.documents.duplicates"
+  | "anything.documents.embed"
+  | "anything.documents.import"
+  | "anything.documents.importLink"
+  | "anything.documents.importText"
+  | "anything.documents.list"
+  | "anything.documents.members"
+  | "anything.documents.move"
+  | "anything.documents.open"
+  | "anything.documents.pick"
+  | "anything.documents.pin"
+  | "anything.documents.preview"
+  | "anything.documents.removeFolder"
+  | "anything.documents.types"
+  | "anything.jobs.cancel"
+  | "anything.jobs.clear"
+  | "anything.jobs.list"
+  | "anything.jobs.retry"
   | "anything.search"
   | "anything.start"
   | "anything.state"
   | "anything.stop"
-  | "anything.upload"
   | "anything.workspace.create"
   | "anything.workspace.delete"
   | "anything.workspace.open"
@@ -147,10 +174,18 @@ export interface HostPayloads {
   "agent.prompt": { mode?: unknown; text?: unknown; };
   "agent.round": { maxRounds?: unknown; round?: unknown; };
   "agent.tool": { args?: unknown; name?: unknown; ok?: unknown; output?: unknown; requestId?: unknown; };
+  "anything.documents": { error?: unknown; folder?: unknown; folders?: unknown; hasMore?: unknown; items?: unknown; itemsCount?: unknown; limit?: unknown; offset?: unknown; ok?: unknown; requestId?: unknown; totalCount?: unknown; view?: unknown; };
+  "anything.documents.deleted": { error?: unknown; locations?: unknown; ok?: unknown; requestId?: unknown; };
+  "anything.documents.duplicates": { error?: unknown; files?: unknown; ok?: unknown; requestId?: unknown; };
+  "anything.documents.imported": { duplicates?: unknown; error?: unknown; importedCount?: unknown; jobId?: unknown; ok?: unknown; requestId?: unknown; skippedCount?: unknown; };
+  "anything.documents.members": { error?: unknown; items?: unknown; itemsCount?: unknown; ok?: unknown; requestId?: unknown; slug?: unknown; };
+  "anything.documents.picked": { error?: unknown; files?: unknown; ok?: unknown; requestId?: unknown; };
+  "anything.documents.preview": { canOpenOriginal?: unknown; description?: unknown; docAuthor?: unknown; docSource?: unknown; error?: unknown; location?: unknown; ok?: unknown; originalPath?: unknown; published?: unknown; requestId?: unknown; text?: unknown; title?: unknown; tokenCountEstimate?: unknown; truncated?: unknown; url?: unknown; wordCount?: unknown; };
+  "anything.documents.types": { error?: unknown; extensions?: unknown; ok?: unknown; requestId?: unknown; };
+  "anything.jobs": { error?: unknown; items?: unknown; itemsCount?: unknown; ok?: unknown; requestId?: unknown; };
   "anything.notice": { message?: unknown; ok?: unknown; };
   "anything.search": { error?: unknown; items?: unknown; itemsCount?: unknown; ok?: unknown; requestId?: unknown; };
   "anything.state": { attempts?: unknown; collectorHealthy?: unknown; collectorPort?: unknown; hasKey?: unknown; logDirectory?: unknown; message?: unknown; ready?: unknown; running?: unknown; serverHealthy?: unknown; serverPort?: unknown; state?: unknown; };
-  "anything.uploaded": { documents?: unknown; error?: unknown; message?: unknown; ok?: unknown; requestId?: unknown; };
   "anything.workspace": { error?: unknown; item?: unknown; ok?: unknown; requestId?: unknown; };
   "anything.workspace.deleted": { error?: unknown; ok?: unknown; requestId?: unknown; slug?: unknown; };
   "anything.workspaces": { error?: unknown; items?: unknown; itemsCount?: unknown; ok?: unknown; requestId?: unknown; };
@@ -213,11 +248,30 @@ export interface HostPayloads {
 
 /** Payload keys per command, excluding `type` itself. */
 export interface CommandPayloads {
+  "anything.documents.createFolder": { name?: unknown; requestId?: unknown; };
+  "anything.documents.delete": { locations?: unknown; requestId?: unknown; };
+  "anything.documents.duplicates": { files?: unknown; requestId?: unknown; };
+  "anything.documents.embed": { adds?: unknown; deletes?: unknown; requestId?: unknown; slug?: unknown; };
+  "anything.documents.import": { duplicatePolicy?: unknown; files?: unknown; folder?: unknown; metadata?: unknown; requestId?: unknown; workspaces?: unknown; };
+  "anything.documents.importLink": { link?: unknown; metadata?: unknown; requestId?: unknown; workspaces?: unknown; };
+  "anything.documents.importText": { metadata?: unknown; requestId?: unknown; text?: unknown; title?: unknown; workspaces?: unknown; };
+  "anything.documents.list": { folder?: unknown; limit?: unknown; offset?: unknown; requestId?: unknown; search?: unknown; sort?: unknown; };
+  "anything.documents.members": { requestId?: unknown; slug?: unknown; };
+  "anything.documents.move": { folder?: unknown; locations?: unknown; requestId?: unknown; };
+  "anything.documents.open": { location?: unknown; requestId?: unknown; };
+  "anything.documents.pick": { requestId?: unknown; };
+  "anything.documents.pin": { docPath?: unknown; pinned?: unknown; requestId?: unknown; slug?: unknown; };
+  "anything.documents.preview": { location?: unknown; requestId?: unknown; };
+  "anything.documents.removeFolder": { name?: unknown; requestId?: unknown; };
+  "anything.documents.types": { requestId?: unknown; };
+  "anything.jobs.cancel": { jobId?: unknown; requestId?: unknown; };
+  "anything.jobs.clear": { requestId?: unknown; };
+  "anything.jobs.list": { requestId?: unknown; };
+  "anything.jobs.retry": { jobId?: unknown; requestId?: unknown; };
   "anything.search": { workspace?: unknown; query?: unknown; requestId?: unknown; };
   "anything.start": Record<string, unknown>;
   "anything.state": Record<string, unknown>;
   "anything.stop": Record<string, unknown>;
-  "anything.upload": { workspace?: unknown; path?: unknown; requestId?: unknown; };
   "anything.workspace.create": { name?: unknown; requestId?: unknown; };
   "anything.workspace.delete": { slug?: unknown; requestId?: unknown; };
   "anything.workspace.open": { slug?: unknown; requestId?: unknown; };

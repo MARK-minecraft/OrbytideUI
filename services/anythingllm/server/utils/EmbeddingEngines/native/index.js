@@ -145,6 +145,11 @@ class NativeEmbedder {
             if (hostOverride) {
               env.remoteHost = hostOverride;
               env.remotePathTemplate = "{model}/"; // Our S3 fallback url does not support revision File structure.
+            } else if (process.env.EMBEDDING_MODEL_HOST) {
+              // orbytide patch P-008: a desktop build often runs on a network where the
+              // Hugging Face hub is unreachable, so the host can point the model download at
+              // a mirror that serves the same /{model}/resolve/{revision}/ layout.
+              env.remoteHost = process.env.EMBEDDING_MODEL_HOST;
             }
             this.log(`Downloading ${this.model} from ${env.remoteHost}`);
           }

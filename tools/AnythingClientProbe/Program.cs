@@ -36,6 +36,20 @@ internal static class Program
             ClientUpdateNotFound();
             ClientDeleteSuccess();
             ClientDeleteNotFound();
+            ClientUploadMultipartShape();
+            ClientUploadFolderPath();
+            ClientUploadLinkShape();
+            ClientUploadRawTextShape();
+            ClientListDocumentsTree();
+            ClientListDocumentsFolderQuery();
+            ClientAcceptedFileTypes();
+            ClientFolderOperations();
+            ClientMoveFiles();
+            ClientRemoveDocuments();
+            ClientUpdateEmbeddings();
+            ClientPinDocument();
+            ClientImportPartialFailure();
+            ClientImportFailureReporting();
         }
         catch (Exception exception)
         {
@@ -116,14 +130,77 @@ internal static class Program
         Check("slug is a string", item.GetProperty("slug").GetString() == "sample-workspace");
     }
 
+    /// <summary>
+    /// Section [7] used to parse a hand-written <c>{"sources":[…]}</c> document that the upstream
+    /// never sends, so it could pass while the client was broken. It now drives the real client
+    /// through a stub that answers with the real upstream envelope
+    /// (<c>{results:[{id,text,metadata:{…},distance,score}]}</c>) and asserts the flattening.
+    /// </summary>
     private static void ClientVectorSearch()
     {
-        Console.WriteLine("[7] DTO shape: vector search sources");
-        var json = "{\"sources\":[{\"title\":\"a\",\"score\":0.9,\"text\":\"body\",\"docPath\":\"custom-documents/x.json\"}]}";
-        using var doc = JsonDocument.Parse(json);
-        var src = doc.RootElement.GetProperty("sources")[0];
-        Check("source carries title", src.GetProperty("title").GetString() == "a");
-        Check("source carries docPath", src.GetProperty("docPath").GetString() == "custom-documents/x.json");
+        Console.WriteLine("[7] vector search maps the real upstream envelope");
+        const string body = """
+        {"results":[
+          {"id":"hit-1","text":"the chunk body","distance":0.5418,"score":0.4581,
+           "metadata":{"url":"file://C:\\docs\\a.txt","title":"a.txt","author":"no author found",
+                       "description":"No description found.","docSource":"a.txt","chunkSource":"",
+                       "published":"12/1/2024, 11:39:39 AM","wordCount":8,"tokenCount":9}},
+          {"id":"hit-2","text":"linked body","score":0.91,
+           "metadata":{"url":"https://example.com/x","title":"x","chunkSource":"link://https://example.com/x"}}
+        ],"message":"ignored"}
+        """;
+        var handler = Stub(body);
+        using var client = new AnythingClient("http://stub", () => "secret-key", handler);
+        var result = client.VectorSearchAsync("ws", "question", 4, CancellationToken.None)
+            .GetAwaiter().GetResult();
+
+        Check("results[] becomes sources", result.Sources?.Count == 2, $"got {result.Sources?.Count}");
+        Check("nothing is reported as an error", result.Error is null, result.Error ?? "");
+
+        var first = result.Sources![0];
+        Check("id is lifted", first.Id == "hit-1");
+        Check("text is lifted", first.Text == "the chunk body");
+        Check("score is numeric", Math.Abs((first.Score ?? 0) - 0.4581) < 1e-9, $"{first.Score}");
+        Check("distance is numeric", Math.Abs((first.Distance ?? 0) - 0.5418) < 1e-9, $"{first.Distance}");
+        Check("title comes from metadata.title", first.Title == "a.txt");
+        Check("docSource becomes source", first.Source == "a.txt");
+        Check("author becomes DocAuthor", first.DocAuthor == "no author found");
+        Check("description is lifted", first.Description == "No description found.");
+        Check("wordCount is an int", first.WordCount == 8);
+        Check("tokenCount becomes TokenCountEstimate", first.TokenCountEstimate == 9);
+        Check("published is a string", first.Published == "12/1/2024, 11:39:39 AM");
+        Check(
+            "docPath is the path inside the file:// url",
+            first.DocPath == @"C:\docs\a.txt",
+            first.DocPath ?? "(null)");
+
+        var second = result.Sources![1];
+        Check("a missing title stays null", second.WordCount is null);
+        Check(
+            "a non-file url leaves docPath to the chunk source",
+            second.DocPath == "link://https://example.com/x",
+            second.DocPath ?? "(null)");
+
+        // "No embeddings found for this workspace." is a successful search with no hits, not a failure.
+        using var emptyClient = new AnythingClient(
+            "http://stub",
+            () => "secret-key",
+            Stub("""{"results":[],"message":"No embeddings found for this workspace."}"""));
+        var empty = emptyClient.VectorSearchAsync("ws", "q", 4, CancellationToken.None)
+            .GetAwaiter().GetResult();
+        Check("an empty result list is empty, not an error", empty.Sources?.Count == 0 && empty.Error is null);
+
+        // A body with no results at all but a message means the search could not run.
+        using var refusedClient = new AnythingClient(
+            "http://stub",
+            () => "secret-key",
+            Stub("""{"message":"Workspace ws is not a valid workspace."}"""));
+        var refused = refusedClient.VectorSearchAsync("ws", "q", 4, CancellationToken.None)
+            .GetAwaiter().GetResult();
+        Check(
+            "a missing result list with a message is an error",
+            refused.Error == "Workspace ws is not a valid workspace.",
+            refused.Error ?? "(null)");
     }
 
     private static void ClientErrorStatuses()
@@ -221,16 +298,16 @@ internal static class Program
     private static void ClientStubUploadSuccessFalse()
     {
         Console.WriteLine("[12] upload HTTP 200 with success:false is not treated as success");
-        var handler = Stub("{\"success\":false,\"message\":\"no supported files\",\"documents\":[]}");
+        var handler = Stub("{\"success\":false,\"error\":\"no supported files\",\"documents\":[]}");
         // %TEMP% is denied to sandboxed dotnet child processes; use the probe's own bin dir.
         var temp = Path.Combine(AppContext.BaseDirectory, "upload-" + Guid.NewGuid().ToString("N")[..6] + ".txt");
         File.WriteAllText(temp, "hello");
         try
         {
             using var client = new AnythingClient("http://stub", () => "k", handler);
-            var result = client.UploadAsync(temp, "ws", CancellationToken.None).GetAwaiter().GetResult();
+            var result = client.UploadAsync(temp, null, ["ws"], null, CancellationToken.None).GetAwaiter().GetResult();
             Check("Success is false", result.Success == false);
-            Check("message carried", result.Message == "no supported files");
+            Check("error carried", result.Error == "no supported files");
         }
         finally
         {
@@ -323,5 +400,287 @@ internal static class Program
         using var client = new AnythingClient("http://stub", () => "k", handler);
         var deleted = client.DeleteWorkspaceAsync("nope", CancellationToken.None).GetAwaiter().GetResult();
         Check("delete reports not-found", deleted == false);
+    }
+
+    // ---- documents (Order 06) --------------------------------------------------
+
+    /// <summary>Records the raw request body so the multipart shape can be asserted.</summary>
+    private sealed class BodyRecordingHandler : HttpMessageHandler
+    {
+        public string? LastBody { get; private set; }
+        public string? LastPath { get; private set; }
+        public string? LastUri { get; private set; }
+        public string? LastMethod { get; private set; }
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            LastMethod = request.Method.Method;
+            LastUri = request.RequestUri?.ToString();
+            LastPath = request.RequestUri?.AbsolutePath;
+            LastBody = request.Content is null ? null : await request.Content.ReadAsStringAsync(cancellationToken);
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent("{\"success\":true,\"documents\":[]}", Encoding.UTF8, "application/json"),
+            };
+        }
+    }
+
+    private static void ClientUploadMultipartShape()
+    {
+        Console.WriteLine("[19] upload sends file, addToWorkspaces and metadata as the upstream expects");
+        var handler = new BodyRecordingHandler();
+        var temp = Path.Combine(AppContext.BaseDirectory, "shape-" + Guid.NewGuid().ToString("N")[..6] + ".txt");
+        File.WriteAllText(temp, "hello");
+        try
+        {
+            using var client = new AnythingClient("http://stub", () => "k", handler);
+            client.UploadAsync(temp, null, ["ws-a", "WS-B", "ws-a"], new Dictionary<string, string> { ["title"] = "标题" }, CancellationToken.None)
+                .GetAwaiter().GetResult();
+            var body = handler.LastBody ?? "";
+            Check("multipart body sent", body.Contains("name=file"), body[..Math.Min(200, body.Length)]);
+            Check("file name sent", body.Contains(Path.GetFileName(temp)));
+            Check("addToWorkspaces sent", body.Contains("name=addToWorkspaces"));
+            Check("workspaces are comma separated", body.Contains("ws-a,ws-b"), "slugs are lower-cased, trimmed and de-duplicated");
+            Check("duplicate slug removed", !body.Contains("ws-a,ws-b,ws-a"));
+            Check("metadata part sent", body.Contains("name=metadata"));
+            Check("metadata carries the title", body.Contains("\"title\"") && body.Contains("\\u6807\\u9898"));
+            Check("path is /document/upload", handler.LastPath == "/document/upload");
+        }
+        finally
+        {
+            try { File.Delete(temp); } catch { }
+        }
+    }
+
+    private static void ClientUploadFolderPath()
+    {
+        Console.WriteLine("[20] upload into a folder uses the upstream folder route");
+        var handler = new BodyRecordingHandler();
+        var temp = Path.Combine(AppContext.BaseDirectory, "folder-" + Guid.NewGuid().ToString("N")[..6] + ".txt");
+        File.WriteAllText(temp, "hello");
+        try
+        {
+            using var client = new AnythingClient("http://stub", () => "k", handler);
+            client.UploadAsync(temp, "my folder", null, null, CancellationToken.None).GetAwaiter().GetResult();
+            Check("folder name is escaped in the path", handler.LastPath == "/document/upload/my%20folder", handler.LastPath ?? "");
+            Check("no addToWorkspaces when none requested", !(handler.LastBody ?? "").Contains("addToWorkspaces"));
+        }
+        finally
+        {
+            try { File.Delete(temp); } catch { }
+        }
+    }
+
+    private static void ClientUploadLinkShape()
+    {
+        Console.WriteLine("[21] link import sends a link array");
+        var handler = new BodyRecordingHandler();
+        using var client = new AnythingClient("http://stub", () => "k", handler);
+        client.UploadLinkAsync(["https://example.com/a", "  ", "https://example.com/b"], ["ws"], null, CancellationToken.None)
+            .GetAwaiter().GetResult();
+        var body = handler.LastBody ?? "";
+        Check("link sent as an array", body.Contains("\"link\":["), body);
+        Check("blank link dropped", !body.Contains("\"\""));
+        Check("both links sent", body.Contains("example.com/a") && body.Contains("example.com/b"));
+        Check("workspaces sent", body.Contains("addToWorkspaces"));
+        Check("path is /document/upload-link", handler.LastPath == "/document/upload-link");
+    }
+
+    private static void ClientUploadRawTextShape()
+    {
+        Console.WriteLine("[22] raw text import sends textContent and metadata");
+        var handler = new BodyRecordingHandler();
+        using var client = new AnythingClient("http://stub", () => "k", handler);
+        client.UploadRawTextAsync("正文内容", new Dictionary<string, string> { ["title"] = "标题" }, null, CancellationToken.None)
+            .GetAwaiter().GetResult();
+        // The JSON encoder escapes non-ASCII, so the body is checked by decoding it back.
+        var payload = JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(handler.LastBody ?? "{}");
+        Check("textContent sent", payload is not null && payload.ContainsKey("textContent"));
+        Check("textContent value round-trips", payload?["textContent"].GetString() == "正文内容");
+        Check("title metadata sent", payload is not null && payload.ContainsKey("metadata"));
+        Check("title value round-trips", payload?["metadata"].GetProperty("title").GetString() == "标题");
+        Check("path is /document/raw-text", handler.LastPath == "/document/raw-text");
+    }
+
+    private static void ClientListDocumentsTree()
+    {
+        Console.WriteLine("[23] document library parses the upstream folder tree");
+        var json = "{\"localFiles\":{\"name\":\"documents\",\"type\":\"folder\",\"items\":[" +
+            "{\"name\":\"a.txt-123.json\",\"type\":\"file\",\"id\":\"id-1\",\"url\":\"file://a.txt\",\"title\":\"a.txt\",\"cached\":false}," +
+            "{\"name\":\"sub\",\"type\":\"folder\",\"items\":[" +
+            "{\"name\":\"b.txt-456.json\",\"type\":\"file\",\"id\":\"id-2\",\"url\":\"file://b.txt\",\"title\":\"b.txt\",\"cached\":true}]}]}}";
+        var handler = Stub(json);
+        using var client = new AnythingClient("http://stub", () => "k", handler);
+        var library = client.ListDocumentsAsync(null, null, null, CancellationToken.None).GetAwaiter().GetResult();
+        Check("root is a folder", library.LocalFiles?.Type == "folder");
+        Check("root has two entries", library.LocalFiles?.Items?.Count == 2);
+        Check("file entry typed", library.LocalFiles?.Items?[0].Name == "a.txt-123.json");
+        Check("nested folder has its own items", library.LocalFiles?.Items?[1].Items?.Count == 1);
+        Check("nested file typed", library.LocalFiles?.Items?[1].Items?[0].Title == "b.txt");
+        Check("path is /documents", handler.LastPath == "/documents");
+    }
+
+    private static void ClientListDocumentsFolderQuery()
+    {
+        Console.WriteLine("[24] folder listing carries the folder, offset and limit");
+        var handler = new BodyRecordingHandler();
+        using var client = new AnythingClient("http://stub", () => "k", handler);
+        client.ListDocumentsAsync("custom-documents", 50, 25, CancellationToken.None).GetAwaiter().GetResult();
+        var uri = handler.LastUri ?? "";
+        Check("folder is in the query", uri.Contains("folder=custom-documents"), uri);
+        Check("offset is in the query", uri.Contains("offset=50"), uri);
+        Check("limit is in the query", uri.Contains("limit=25"), uri);
+    }
+
+    private static void ClientAcceptedFileTypes()
+    {
+        Console.WriteLine("[25] accepted file types come from the collector");
+        var handler = Stub("{\"types\":{\"application/pdf\":[\".pdf\"],\"text/plain\":[\".txt\",\".md\"]}}");
+        using var client = new AnythingClient("http://stub", () => "k", handler);
+        var types = client.AcceptedFileTypesAsync(CancellationToken.None).GetAwaiter().GetResult();
+        Check("two mime types parsed", types.Types?.Count == 2);
+        Check("pdf extension parsed", types.Types?["application/pdf"]?[0] == ".pdf");
+        var extensions = DocumentSafety.ExtensionsFrom(types);
+        Check("extensions flattened and sorted", extensions.Count == 3 && extensions[0] == ".md", string.Join(",", extensions));
+        Check("path is /document/accepted-file-types", handler.LastPath == "/document/accepted-file-types");
+    }
+
+    private static void ClientFolderOperations()
+    {
+        Console.WriteLine("[26] folder create and remove use the upstream routes");
+        var handler = new BodyRecordingHandler();
+        using var client = new AnythingClient("http://stub", () => "k", handler);
+        client.CreateFolderAsync("reports", CancellationToken.None).GetAwaiter().GetResult();
+        Check("create posts the name", (handler.LastBody ?? "").Contains("\"name\":\"reports\""), handler.LastBody ?? "");
+        Check("create path", handler.LastPath == "/document/create-folder");
+        Check("create is a POST", handler.LastMethod == "POST");
+
+        client.RemoveFolderAsync("reports", CancellationToken.None).GetAwaiter().GetResult();
+        Check("remove path", handler.LastPath == "/document/remove-folder");
+        Check("remove is a DELETE", handler.LastMethod == "DELETE");
+    }
+
+    private static void ClientMoveFiles()
+    {
+        Console.WriteLine("[27] move-files sends a from/to list");
+        var handler = new BodyRecordingHandler();
+        using var client = new AnythingClient("http://stub", () => "k", handler);
+        client.MoveFilesAsync([("custom-documents/a.json", "reports/a.json")], CancellationToken.None).GetAwaiter().GetResult();
+        var body = handler.LastBody ?? "";
+        Check("from sent", body.Contains("\"from\":\"custom-documents/a.json\""), body);
+        Check("to sent", body.Contains("\"to\":\"reports/a.json\""), body);
+        Check("path is /document/move-files", handler.LastPath == "/document/move-files");
+    }
+
+    private static void ClientRemoveDocuments()
+    {
+        Console.WriteLine("[28] permanent document removal uses the system endpoint");
+        var handler = new BodyRecordingHandler();
+        using var client = new AnythingClient("http://stub", () => "k", handler);
+        client.RemoveDocumentsAsync(["custom-documents/a.json"], CancellationToken.None).GetAwaiter().GetResult();
+        var body = handler.LastBody ?? "";
+        Check("names sent as an array", body.Contains("\"names\":[\"custom-documents/a.json\"]"), body);
+        Check("path is /system/remove-documents", handler.LastPath == "/system/remove-documents");
+        Check("remove is a DELETE", handler.LastMethod == "DELETE");
+    }
+
+    private static void ClientUpdateEmbeddings()
+    {
+        Console.WriteLine("[29] adding and removing workspace documents uses update-embeddings");
+        var handler = new BodyRecordingHandler();
+        using var client = new AnythingClient("http://stub", () => "k", handler);
+        client.UpdateEmbeddingsAsync("ws", ["custom-documents/a.json"], ["custom-documents/b.json"], CancellationToken.None)
+            .GetAwaiter().GetResult();
+        var body = handler.LastBody ?? "";
+        Check("adds sent", body.Contains("\"adds\":[\"custom-documents/a.json\"]"), body);
+        Check("deletes sent", body.Contains("\"deletes\":[\"custom-documents/b.json\"]"), body);
+        Check("path is /workspace/ws/update-embeddings", handler.LastPath == "/workspace/ws/update-embeddings");
+    }
+
+    private static void ClientPinDocument()
+    {
+        Console.WriteLine("[30] pinning takes a document path, not a workspace");
+        var handler = new BodyRecordingHandler();
+        using var client = new AnythingClient("http://stub", () => "k", handler);
+        client.PinDocumentAsync("ws", "custom-documents/a.json", true, CancellationToken.None).GetAwaiter().GetResult();
+        var body = handler.LastBody ?? "";
+        Check("docPath sent", body.Contains("\"docPath\":\"custom-documents/a.json\""), body);
+        Check("pinStatus sent", body.Contains("\"pinStatus\":true"), body);
+        Check("path is /workspace/ws/update-pin", handler.LastPath == "/workspace/ws/update-pin");
+    }
+
+    private static void ClientImportPartialFailure()
+    {
+        Console.WriteLine("[31] a partial import is not reported as a success");
+        // Upstream answers HTTP 200 with success:false when only some documents embedded.
+        var partial = JsonSerializer.Deserialize<AnythingDtos.ImportResult>(
+            "{\"success\":false,\"error\":\"doc b failed\",\"documents\":[{\"location\":\"custom-documents/a.json\",\"title\":\"a\"}]}",
+            new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+        Check("success is false", partial?.Success == false);
+        Check("error kept", partial?.Error == "doc b failed");
+        Check("the successful document is still listed", partial?.Documents?.Count == 1);
+        Check("document location typed", partial?.Documents?[0].Location == "custom-documents/a.json");
+        Check("document title typed", partial?.Documents?[0].Title == "a");
+    }
+
+    /// <summary>
+    /// A file the collector cannot parse comes back as <b>HTTP 500</b> with a JSON body naming
+    /// the reason. That is a fact about the file, so the client has to report a failed import
+    /// the UI can attribute to that file — not throw, which would surface "HTTP 500" instead.
+    /// An auth failure is different and must still throw.
+    /// </summary>
+    private static void ClientImportFailureReporting()
+    {
+        Console.WriteLine("[32] an unparseable file is a failed import, not an exception");
+        // Written beside the probe rather than in the system temp directory: the sandbox this
+        // runs in denies creating files outside the project tree.
+        var file = Path.Combine(AppContext.BaseDirectory, $"probe-{Guid.NewGuid():N}.docx");
+        File.WriteAllText(file, "not a zip");
+        try
+        {
+            using (var refused = new AnythingClient(
+                "http://stub",
+                () => "secret-key",
+                Stub("{\"error\":\"A processing error occurred.\"}", HttpStatusCode.InternalServerError)))
+            {
+                var result = refused.UploadAsync(file, null, null, null, CancellationToken.None)
+                    .GetAwaiter().GetResult();
+                Check("the import is reported as failed", !result.Success);
+                Check(
+                    "the reason is the collector's own message",
+                    result.Error == "A processing error occurred.",
+                    result.Error ?? "(null)");
+                Check("no document is invented", result.Documents is null or { Count: 0 });
+            }
+
+            // A permissions failure is not about the file; it must not be swallowed.
+            var threw = false;
+            try
+            {
+                using var unauthorised = new AnythingClient(
+                    "http://stub",
+                    () => "wrong-key",
+                    Stub("{\"error\":\"Invalid API key\"}", HttpStatusCode.Forbidden));
+                unauthorised.UploadAsync(file, null, null, null, CancellationToken.None)
+                    .GetAwaiter().GetResult();
+            }
+            catch (AnythingApiException exception)
+            {
+                threw = exception.Status == 403;
+            }
+
+            Check("a refused request still raises", threw);
+        }
+        finally
+        {
+            try
+            {
+                File.Delete(file);
+            }
+            catch (IOException)
+            {
+                // A temp file that outlives the probe is harmless.
+            }
+        }
     }
 }

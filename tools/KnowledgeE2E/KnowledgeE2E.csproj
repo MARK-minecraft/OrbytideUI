@@ -1,0 +1,29 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>KnowledgeE2E</AssemblyName>
+    <UseWindowsForms>true</UseWindowsForms>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="..\..\prototype\AnythingEngine.cs" Link="AnythingEngine.cs" />
+    <Compile Include="..\..\prototype\AnythingClient.cs" Link="AnythingClient.cs" />
+    <Compile Include="..\..\prototype\AnythingRuntime.cs" Link="AnythingRuntime.cs" />
+    <Compile Include="..\..\prototype\AnythingManager.cs" Link="AnythingManager.cs" />
+    <Compile Include="..\..\prototype\DocumentSafety.cs" Link="DocumentSafety.cs" />
+    <Compile Include="..\..\prototype\TestFixtures.cs" Link="TestFixtures.cs" />
+    <Compile Include="..\..\prototype\SseDecoder.cs" Link="SseDecoder.cs" />
+    <Compile Include="..\..\prototype\ChildProcesses.cs" Link="ChildProcesses.cs" />
+    <Compile Include="..\..\prototype\ProcessJob.cs" Link="ProcessJob.cs" />
+    <!-- The host-side rules the document library runs on: the duplicate index, the import
+         planner, the host-side preview and the concurrency gate. -->
+    <Compile Include="..\..\prototype\IngestionService.cs" Link="IngestionService.cs" />
+    <Compile Include="..\..\prototype\IngestionJob.cs" Link="IngestionJob.cs" />
+    <Compile Include="..\..\prototype\DocumentIndex.cs" Link="DocumentIndex.cs" />
+    <Compile Include="..\..\prototype\DocumentPreview.cs" Link="DocumentPreview.cs" />
+    <Compile Include="..\..\prototype\ConcurrencyGate.cs" Link="ConcurrencyGate.cs" />
+    <Compile Include="..\..\prototype\DataRoot.cs" Link="DataRoot.cs" />
+  </ItemGroup>
+</Project>

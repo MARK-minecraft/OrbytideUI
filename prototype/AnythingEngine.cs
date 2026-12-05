@@ -77,6 +77,22 @@ internal sealed class AnythingEngine : IDisposable
         status = AnythingStatus.Initial(LogDirectory);
     }
 
+    /// <summary>
+    /// Where the native embedder downloads its model from when it is not cached yet.
+    ///
+    /// The upstream default is the Hugging Face hub, which is unreachable on some networks.
+    /// The host can point the download at a mirror that serves the same
+    /// <c>/{model}/resolve/{revision}/</c> layout; the model itself always lands in the user
+    /// data root, so it is only downloaded once. Empty means "use the upstream default".
+    ///
+    /// Until the embedding settings page owns this value the host honours
+    /// <c>ORBYTIDE_EMBEDDING_MODEL_HOST</c>, so an installation behind a blocked hub is not
+    /// silently unable to embed. It is an explicit escape hatch, not a hidden default: the
+    /// engine only forwards it when the variable is actually set.
+    /// </summary>
+    public string EmbeddingModelHost { get; set; } =
+        Environment.GetEnvironmentVariable("ORBYTIDE_EMBEDDING_MODEL_HOST") ?? string.Empty;
+
     // ---- public surface -----------------------------------------------------
 
     public AnythingStatus Status
@@ -115,11 +131,43 @@ internal sealed class AnythingEngine : IDisposable
 
     /// <summary>Data directories created on first use; install dir is never written.</summary>
     public string RuntimeDir => Path.Combine(dataRoot, "knowledge", "runtime");
-    public string StorageDir => Path.Combine(dataRoot, "knowledge", "storage");
-    public string DocumentsDir => Path.Combine(dataRoot, "knowledge", "documents");
+
+    /// <summary>
+    /// The storage root the upstream server is told about.
+    ///
+    /// The upstream resolves several locations relative to STORAGE_DIR with
+    /// <c>path.resolve</c>, which is a pure string operation and does not follow the
+    /// junction. The collector, for one, watches a folder the server writes to as
+    /// <c>resolve(STORAGE_DIR, "../../collector/hotdir")</c>; those two only agree when
+    /// STORAGE_DIR keeps the upstream shape of two levels below the tree the collector
+    /// lives in. This path sits two levels below the collector's hotdir, so the server and
+    /// the collector meet in the user data root and the install tree is never written to.
+    /// </summary>
+    public string StorageDir => Path.Combine(dataRoot, "knowledge", "anythingllm", "storage");
+
+    public string DocumentsDir => Path.Combine(StorageDir, "documents");
     public string VectorCacheDir => Path.Combine(dataRoot, "knowledge", "vector-cache");
     public string CollectorHotDir => Path.Combine(dataRoot, "knowledge", "collector", "hotdir");
-    public string ModelsDir => Path.Combine(dataRoot, "knowledge", "models");
+    public string ModelsDir => Path.Combine(StorageDir, "models");
+
+    /// <summary>
+    /// Where the Prisma database lives. The upstream schema used a path relative to the
+    /// install tree (<c>file:../storage/anythingllm.db</c>), which a desktop build may not
+    /// be able to write to. The vendored schema now reads the location from DATABASE_URL and
+    /// the host hands it an absolute path inside the user data root.
+    ///
+    /// The format matters: Prisma wants <c>file:</c> followed by the absolute path with
+    /// forward slashes and no authority component. <c>file:///C:/…</c> and backslashes are
+    /// rejected by the 5.3.1 CLI on Windows.
+    /// </summary>
+    public string DatabaseUrl
+    {
+        get
+        {
+            var path = Path.Combine(StorageDir, "anythingllm.db").Replace('\\', '/');
+            return "file:" + path;
+        }
+    }
 
     // ---- directory + secret bootstrap --------------------------------------
 
@@ -135,131 +183,40 @@ internal sealed class AnythingEngine : IDisposable
     }
 
     /// <summary>
-    /// AnythingLLM hardcodes its Prisma database to <c>server/storage/anythingllm.db</c> and
-    /// stores documents and the vector cache there too. To keep the install directory clean we
-    /// make <c>server/storage</c> a directory junction onto the user data root. A junction needs
-    /// no admin rights and is invisible to the child, so the relative path keeps working.
+    /// Everything the upstream writes now lives under the user data root, so the install tree
+    /// is only ever read. Two things made that possible:
+    ///
+    /// - the upstream schema reads the database location from <c>DATABASE_URL</c>, which the
+    ///   host points at an absolute path inside the data root (patch P-007);
+    /// - everything else already followed <c>STORAGE_DIR</c>, which points at the same root.
+    ///
+    /// An earlier design used a directory junction at <c>server/storage</c> instead. It worked,
+    /// but it wrote to the install tree, needed the ability to create links there, and left a
+    /// link that had to be replaced whenever the data root moved — and replacing a junction is
+    /// exactly the operation Windows refuses when the old target is gone.
     /// </summary>
-    private void RedirectStorageIntoDataRoot()
+    private void EnsureInstallTreeIsUntouched()
     {
         var installStorage = Path.Combine(serverRoot, "storage");
         try
         {
-            // Already a junction pointing at the right place: nothing to do.
-            if (IsJunctionTo(installStorage, StorageDir)) return;
+            if (!Directory.Exists(installStorage)) return;
 
-            // A real directory left by a previous plain run: move its files out, then replace.
-            if (Directory.Exists(installStorage) && !IsJunction(installStorage))
-            {
-                MoveDirectoryContents(installStorage, StorageDir);
-                Directory.Delete(installStorage, recursive: true);
-            }
+            // Never delete a link: the target may be the user's real data, and .NET's
+            // recursive delete is not something to point at a reparse point.
+            var attributes = File.GetAttributes(installStorage);
+            if ((attributes & FileAttributes.ReparsePoint) != 0) return;
 
-            // Anything still occupying the path is a (possibly dangling) junction. A dangling
-            // junction makes Directory.Exists and File.GetAttributes both report "not found", so
-            // it cannot be detected reliably by attribute flags — but rmdir removes a junction
-            // link without following it and succeeds even when the target is gone, while leaving
-            // a real directory untouched. Attempting it unconditionally is therefore safe.
-            RemoveJunction(installStorage);
-
-            Directory.CreateDirectory(StorageDir);
-            CreateJunction(installStorage, StorageDir);
+            // A leftover from a run before patch P-007, or from an upstream run that ignored
+            // STORAGE_DIR. It is untracked build output, so removing it is safe.
+            PrototypeLog.Write("Removing the leftover install-tree storage directory.");
+            Directory.Delete(installStorage, recursive: true);
         }
         catch (Exception exception)
         {
-            // Best effort: if the junction fails the engine still runs, just writing into the
-            // install directory — logged so it is visible instead of silent.
-            PrototypeLog.Write($"Redirecting AnythingLLM storage failed: {exception.Message}");
-        }
-    }
-
-    private static void RemoveJunction(string link)
-    {
-        // A directory junction is removed by deleting the reparse point itself, never the target.
-        // .NET cannot reliably see a dangling junction (Directory.Exists=false and
-        // DirectoryInfo.Delete throws DirectoryNotFoundException when the target is gone), so use
-        // `rmdir`, which removes a junction link without following it and succeeds for both live
-        // and dangling links, while leaving a real directory untouched.
-        var psi = new ProcessStartInfo("cmd.exe")
-        {
-            UseShellExecute = false,
-            CreateNoWindow = true,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-        };
-        psi.Arguments = $"/C rmdir \"{link}\"";
-        using var process = Process.Start(psi);
-        if (process is null) return;
-        process.WaitForExit(5000);
-        if (process.ExitCode != 0)
-        {
-            // Live junction fallback: rmdir may refuse a junction whose target is in use; a
-            // DirectoryInfo.Delete removes a live junction link without touching the target.
-            try
-            {
-                var info = new DirectoryInfo(link);
-                if (info.Exists) info.Delete();
-            }
-            catch { /* in use or absent; CreateJunction will surface a clearer error */ }
-        }
-    }
-
-    private static bool IsJunction(string path)
-    {
-        try
-        {
-            return (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0;
-        }
-        catch { return false; }
-    }
-
-    private static bool IsJunctionTo(string path, string target)
-    {
-        if (!IsJunction(path)) return false;
-        try
-        {
-            var info = new DirectoryInfo(path);
-            // returnFinalTarget: true resolves the junction to its real target path. With false,
-            // .NET returns a FileSystemInfo whose FullName prepends the "Global\" reparse target
-            // onto the current directory, which never matches — so always resolve fully.
-            var resolved = info.ResolveLinkTarget(returnFinalTarget: true);
-            return resolved is not null &&
-                string.Equals(resolved.FullName.TrimEnd('\\'), target.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase);
-        }
-        catch { return false; }
-    }
-
-    private static void MoveDirectoryContents(string source, string target)
-    {
-        Directory.CreateDirectory(target);
-        foreach (var file in Directory.EnumerateFiles(source, "*", SearchOption.AllDirectories))
-        {
-            var relative = Path.GetRelativePath(source, file);
-            var dest = Path.Combine(target, relative);
-            Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
-            File.Copy(file, dest, overwrite: true);
-        }
-    }
-
-    private static void CreateJunction(string link, string target)
-    {
-        // A directory junction needs no admin rights and is transparent to the child process.
-        // cmd /C mklink /J "link" "target" is the most reliable way; pass the whole command as
-        // one string so cmd handles the quoting of paths that contain spaces.
-        var psi = new ProcessStartInfo("cmd.exe")
-        {
-            UseShellExecute = false,
-            CreateNoWindow = true,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-        };
-        psi.Arguments = $"/C mklink /J \"{link}\" \"{target}\"";
-        using var process = Process.Start(psi) ?? throw new InvalidOperationException("无法启动 mklink");
-        process.WaitForExit(5000);
-        if (process.ExitCode != 0)
-        {
-            var error = process.StandardError.ReadToEnd();
-            throw new InvalidOperationException($"mklink /J 失败（exit {process.ExitCode}）：{error.Trim()}");
+            // Not fatal: the upstream no longer reads from that path. It is logged so a stale
+            // directory is visible instead of silently lingering.
+            PrototypeLog.Write($"Cleaning the install-tree storage directory failed: {exception.Message}");
         }
     }
 
@@ -290,7 +247,7 @@ internal sealed class AnythingEngine : IDisposable
 
         try
         {
-            RedirectStorageIntoDataRoot();
+            EnsureInstallTreeIsUntouched();
             var key = await RunBootstrapAsync(node, cancellationToken);
             if (string.IsNullOrWhiteSpace(key))
             {
@@ -516,6 +473,10 @@ internal sealed class AnythingEngine : IDisposable
         psi.ArgumentList.Add(Path.Combine(collectorRoot, "index.js"));
         ApplyCommonEnvironment(psi);
         psi.Environment["COLLECTOR_PORT"] = collectorPort.ToString();
+        // The collector watches this folder; the server writes uploads to
+        // resolve(STORAGE_DIR, "../../collector/hotdir"), which is the same path because
+        // StorageDir sits two levels below it. Neither writes into the install tree.
+        psi.Environment["COLLECTOR_HOTDIR"] = CollectorHotDir;
 
         return StartTracked(psi, collectorJob, CollectorLogPath, "collector", cancellationToken);
     }
@@ -569,6 +530,15 @@ internal sealed class AnythingEngine : IDisposable
         psi.Environment["COLLECTOR_HOST"] = "127.0.0.1";
         psi.Environment["VECTOR_DB"] = "lancedb";
         psi.Environment["STORAGE_DIR"] = StorageDir;
+        // The vendored schema reads the database location from DATABASE_URL (patch P-007).
+        // Without it the CLI and the client would fall back to the install-tree path.
+        psi.Environment["DATABASE_URL"] = DatabaseUrl;
+        // Patch P-008 lets the native embedder use a mirror when the Hugging Face hub is
+        // unreachable. An empty value leaves the upstream default in place.
+        if (!string.IsNullOrWhiteSpace(EmbeddingModelHost))
+        {
+            psi.Environment["EMBEDDING_MODEL_HOST"] = EmbeddingModelHost;
+        }
         psi.Environment["JWT_SECRET"] = EnsureSecret("jwt", 64);
         psi.Environment["SIG_KEY"] = EnsureSecret("sigkey", 32);
         psi.Environment["SIG_SALT"] = EnsureSecret("sigsalt", 32);

@@ -7,6 +7,7 @@ const { WorkspaceChats } = require("../../../models/workspaceChats");
 const {
   getVectorDbClass,
   resolveProviderConnector,
+  getEmbeddingEngineSelection,
 } = require("../../../utils/helpers");
 const { multiUserMode, reqBody, toBoundedInt } = require("../../../utils/http");
 const { validApiKey } = require("../../../utils/middleware/validApiKey");
@@ -991,10 +992,22 @@ function apiWorkspaceEndpoints(app) {
           return input;
         };
 
-        const { connector: LLMConnector } = await resolveProviderConnector({
-          workspace,
-          prompt: String(query),
-        });
+        // orbytide patch P-009: a pure vector search must not need a chat provider.
+        // The upstream builds a chat provider here only to reuse its embedTextInput
+        // method. A desktop build runs its own chat pipeline and has no cloud account by
+        // default, so when the provider cannot be built the embedder does the same job.
+        let LLMConnector = null;
+        try {
+          ({ connector: LLMConnector } = await resolveProviderConnector({
+            workspace,
+            prompt: String(query),
+          }));
+        } catch (error) {
+          console.error(
+            `No chat provider is configured for this workspace; the embedding engine answers the query directly. ${error.message}`
+          );
+          LLMConnector = getEmbeddingEngineSelection();
+        }
 
         const results = await VectorDb.performSimilaritySearch({
           namespace: workspace.slug,

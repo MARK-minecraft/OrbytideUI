@@ -1,4 +1,10 @@
-const WATCH_DIRECTORY = require("path").resolve(__dirname, "../hotdir");
+// orbytide patch P-006: a desktop build must not write uploads into the install tree,
+// which may be read-only. COLLECTOR_HOTDIR points the watcher at the user data root; the
+// server resolves the same folder as resolve(STORAGE_DIR, "../../collector/hotdir"), so the
+// host sets STORAGE_DIR so that both land on the same path.
+const WATCH_DIRECTORY = process.env.COLLECTOR_HOTDIR
+  ? require("path").resolve(process.env.COLLECTOR_HOTDIR)
+  : require("path").resolve(__dirname, "../hotdir");
 
 const ACCEPTED_MIMES = {
   "text/plain": [".txt", ".md", ".org", ".adoc", ".rst"],

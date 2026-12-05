@@ -854,7 +854,11 @@ function systemEndpoints(app) {
         const userRecord = await User.get({ id: user.id });
         const oldPfpFilename = userRecord.pfpFilename;
         if (oldPfpFilename) {
-          const storagePath = path.join(__dirname, "../storage/assets/pfp");
+          // orbytide patch P-007: the upload destination already follows STORAGE_DIR, so the
+          // delete path has to follow it as well or it would look in the install tree.
+          const storagePath = process.env.STORAGE_DIR
+            ? path.join(process.env.STORAGE_DIR, "assets/pfp")
+            : path.join(__dirname, "../storage/assets/pfp");
           const oldPfpPath = path.join(
             storagePath,
             normalizePath(userRecord.pfpFilename)
@@ -941,7 +945,11 @@ function systemEndpoints(app) {
         const oldPfpFilename = userRecord.pfpFilename;
 
         if (oldPfpFilename) {
-          const storagePath = path.join(__dirname, "../storage/assets/pfp");
+          // orbytide patch P-007: the upload destination already follows STORAGE_DIR, so the
+          // delete path has to follow it as well or it would look in the install tree.
+          const storagePath = process.env.STORAGE_DIR
+            ? path.join(process.env.STORAGE_DIR, "assets/pfp")
+            : path.join(__dirname, "../storage/assets/pfp");
           const oldPfpPath = path.join(
             storagePath,
             normalizePath(oldPfpFilename)

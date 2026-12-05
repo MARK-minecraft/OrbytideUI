@@ -36,6 +36,7 @@ internal static class Program
             Redaction();
             PortAndStatusShape(root);
             DoubleDispose(root);
+            DatabaseLocation(root);
             RealEndToEnd();
         }
         catch (Exception exception)
@@ -56,9 +57,36 @@ internal static class Program
     /// Real end-to-end against the vendored engine, run only when the service tree and Node are
     /// actually present (i.e. after prepare.ps1). Otherwise it reports SKIP, never a failure.
     /// </summary>
+    /// <summary>
+    /// The database location and the install tree.
+    ///
+    /// The upstream schema used to point at <c>server/storage/anythingllm.db</c>, a path
+    /// relative to the install tree, which a desktop build may not be able to write to. The
+    /// vendored schema now reads the location from DATABASE_URL, so the host hands it an
+    /// absolute path inside the user data root and the install tree stays read-only.
+    /// </summary>
+    private static void DatabaseLocation(string root)
+    {
+        Console.WriteLine("[6] the database lives in the data root, not the install tree");
+        var data = Path.Combine(root, "data6");
+        var service = MakeServiceRoot(root);
+        using var engine = new AnythingEngine(data, service);
+
+        Check("the database url is absolute", engine.DatabaseUrl.StartsWith("file:", StringComparison.Ordinal),
+            engine.DatabaseUrl);
+        Check("the database url points at the data root",
+            engine.DatabaseUrl.Contains(Path.GetFullPath(data).Replace('\\', '/'), StringComparison.OrdinalIgnoreCase),
+            engine.DatabaseUrl);
+        Check("the database url uses forward slashes", !engine.DatabaseUrl.Contains('\\'), engine.DatabaseUrl);
+        Check("the database url has no authority component",
+            !engine.DatabaseUrl.Contains("file://"), engine.DatabaseUrl);
+        Check("the database file lands inside the storage dir",
+            engine.DatabaseUrl.EndsWith("/anythingllm.db", StringComparison.Ordinal), engine.DatabaseUrl);
+    }
+
     private static void RealEndToEnd()
     {
-        Console.WriteLine("[6] real engine start (skipped without a prepared engine)");
+        Console.WriteLine("[7] real engine start (skipped without a prepared engine)");
         var repo = FindRepo();
         var serviceRoot = Path.Combine(repo, "services", "anythingllm");
         var serverPackage = Path.Combine(serviceRoot, "server", "package.json");
@@ -99,12 +127,14 @@ internal static class Program
             Check("collector is healthy", status.CollectorHealthy);
             Check("a key was generated and protected", engine.ApiKey.Length >= 20);
 
-            // The install dir must stay clean: no storage dir, no .env, no hotdir.
+            // The install dir must stay clean. The database, the documents and the vector
+            // cache all live in the user data root now, so the install tree is only read.
             var installStorage = Path.Combine(serviceRoot, "server", "storage");
             var installEnv = Path.Combine(serviceRoot, "server", ".env");
-            Check("install server/storage is a junction (or absent), not a real dir",
-                !Directory.Exists(installStorage) || IsJunction(installStorage),
+            Check("install server/storage does not exist", !Directory.Exists(installStorage),
                 $"exists={Directory.Exists(installStorage)}");
+            Check("the database was created in the data root",
+                File.Exists(Path.Combine(engine.StorageDir, "anythingllm.db")));
             Check("install server/.env is absent", !File.Exists(installEnv));
             // The engine supplies SIG_KEY/SIG_SALT/JWT_SECRET itself, so upstream never
             // self-assigns secrets and never dumps a .env. When a dump does happen (e.g. a
@@ -134,12 +164,6 @@ internal static class Program
             dir = dir.Parent;
         }
         return @"C:\Users\xb111\Desktop\OrbytideUI_Source\desktop";
-    }
-
-    private static bool IsJunction(string path)
-    {
-        try { return (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0; }
-        catch { return false; }
     }
 
     // A stub service tree lets the engine be constructed without the real vendored engine.

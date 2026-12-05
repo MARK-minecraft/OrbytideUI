@@ -174,7 +174,20 @@
 
 ### ADR-0008 故障降级
 - 决策：知识库不可用时，聊天、代码 Agent、IDE、会话全部照常；知识库相关 UI 显示"引擎未就绪 + 原因 + 重试"，不允许静默失败或回退到浏览器。
-- 上传类操作在引擎不可用时进入本地待处理队列（`IngestionJob.state=pending`），引擎恢复后继续。
+- 上传类操作在引擎不可用时进入 `IngestionJob.state=Queued` 并落盘；**06 只做到「不丢任务」**：重启后运行中的任务改标 `Interrupted` 且不自动续跑（上游可能已完成上传而宿主没收到回执，静默重跑会造成第二份文档），由用户手动重试。引擎恢复后自动续跑留到 07。
+
+### ADR-0009 重复检测与导入决策归宿主（06）
+- 背景：上游 `Document.addDocuments` 为每次调用新建 `docId` 与整套向量（`server/models/documents.js:85` 的 `const docId = uuidv4()`），同一份文件导入两次会得到两份互不相关的文档；磁盘上的文件名也是 UUID，按名字无从判断。
+- 决策：宿主维护 `<dataRoot>/knowledge/document-index.json`，记录每份导入的 SHA-256（强信号）、名称+大小（弱信号）、来源路径、时间与 workspace 关联。导入前由 `IngestionService.Plan(paths, policy)` 给出 `ToUpload` / `ToReembed` / `Skipped`，页面只能选策略，不能直接命令"上传"。
+- 强度排序：`hash` 命中优先于 `name+size`；同一哈希有多份副本时取**最新**的一份（用户最后处理的那份），`Record` 保持插入顺序且替换项移到队尾。
+- 索引是**提示不是真相**：它可以丢失，也可以过期（库外删除）。因此它只用于"提出候选"，从不单独决定"必须跳过"；`Keep` 永远能真正再传一次。
+- 代价：一次 SHA-256（大文件耗时随体积线性增长，在导入队列线程上算，不阻塞 UI），以及一处需要随删除同步维护的落盘文件（`Remove` 已接）。
+- 被否决的方案：(a) 按文件名判重——上游文件名是 UUID，不可行；(b) 按向量距离判重——需要先嵌入，代价远高于哈希且不可靠；(c) 每次导入前全量拉库比对 `title`——上游 `title` 可被用户改，且大库时是 O(n) 网络往返。
+
+### ADR-0010 纯检索不得依赖聊天 Provider（06，P-009）
+- 背景：`POST /v1/workspace/:slug/vector-search` 为了拿到 `embedTextInput` 而调用 `resolveProviderConnector`，没有云 Key 就抛错并回 500。桌面端的检索是本地嵌入 + 本地生成，聊天 Provider 可能根本不存在。
+- 决策：打补丁 P-009 —— 构造聊天 Provider 失败时回退到 `getEmbeddingEngineSelection()`，检索语义不变（同一模型、同一向量空间）。上游修好后移除该补丁。
+- 影响：`AnythingClient.VectorSearchAsync` 不再需要任何聊天配置即可工作；08 的 RAG 聊天则在"有自己的生成模型"这条路径上完成，与检索解耦（ADR-0002）。
 
 ---
 
@@ -193,10 +206,40 @@
    ├─ vector-cache\        LanceDB 向量缓存
    ├─ collector\hotdir\    采集器热目录
    ├─ models\              嵌入模型缓存
+   ├─ document-index.json  （06）宿主指纹索引：每份导入的 SHA-256、名称、大小、来源、时间
+   ├─ ingestion-jobs.json  （06）任务中心落盘：重启后仍在，运行中的任务标记 Interrupted
    └─ logs\                anything-server.log、anything-collector.log
 ```
 
 `DataRoot.Resolve()` 已有 Preferred / Portable / Fallback 三级选择与只写探测，`knowledge\` 直接挂在解析结果下，不新增第二套根目录逻辑。安装目录 `services/anythingllm/server/` 保持干净（`storage` 为 junction、无 `.env`/日志/hotdir）。
+
+### 4.1 06 阶段的宿主侧分层（文档库）
+
+上游在这三件事上是缺的，所以它们必须在宿主实现，并且**只有宿主**实现：
+
+```
+页面 (documents.js)
+   │  anything.documents(.list/.import/.members/.duplicates/.preview/.open)
+   ▼
+AnythingDocumentsBridge ── 视图投影、筛选/搜索/排序/分页、导入决策、路径校验
+   │                          │
+   │                          ├── DocumentIndex      指纹：SHA-256 + 名称/大小（提示，不是真相）
+   │                          ├── DocumentPreview    只读预览 + 路径穿越拦截
+   │                          └── IngestionService   队列、并发闸门、重试、取消、仅嵌入
+   ▼
+AnythingClient → 上游 /documents /document/* /workspace/:slug/update-embeddings
+```
+
+| 职责 | 为什么在宿主 | 不这样做的后果 |
+|---|---|---|
+| 重复检测 | 上游为同一份文件生成新 docId 与新向量集，`addDocuments` 不是幂等的 | 同一份文件被拖两次 → 库里两份、检索结果重复、token 白烧 |
+| 筛选/搜索/排序/分页 | 上游只有文件夹维度的分页，没有搜索与排序 | 几百份文档时界面不可用 |
+| 预览 | 页面不能读磁盘，也不能拿整份正文穿过 IPC | 要么不能预览，要么把上万字正文塞进事件通道 |
+| 打开原文件 | 只有宿主能 `Process.Start` | 页面无此能力；且必须"用户按键后才执行" |
+| 导入决策 | 页面不能说服宿主把同样的字节再传一遍而不留痕 | "跳过/保留副本/重新嵌入"变成纯前端假动作 |
+
+**边界**：`anything.documents.import` 只带 `duplicatePolicy`，最终上传与否由 `IngestionService.Plan()` 决定；页面无法绕过指纹直接要求"再传一次"，除非显式选择 `Keep`。
+
 
 ---
 
@@ -208,7 +251,7 @@
 |---|---|---|
 | `KnowledgeWorkspace` | `slug`, `name`, `id`, `chatProvider`, `chatModel`, `vectorCount`, `openAiTemp`, `similarityThreshold`, `topN`, `chatMode`, `queryRefusalResponse`, `vectorSearchMode` | 以上游 `slug` 为稳定主键；`id` 仅内部数字。**无 `pinned`**（上游 `workspaces` 表无此列，`pinned` 只在 `workspace_documents` 上） |
 | `KnowledgeDocument` | `docpath`, `name`, `folder`, `tokenEstimate`, `embedded`, `pinned`, `uploadedAt` | `docpath`（`custom-documents/<hash>-<name>.json`）全局唯一 |
-| `IngestionJob` | `jobId`, `kind`(file/url/raw/folder), `target`, `state`, `progress`, `error`, `createdAt` | `jobId` = 宿主 UUID；`state ∈ {queued,running,parsed,embedding,embedded,failed,cancelled}` |
+| `IngestionJob` | `jobId`, `kind`(file/link/rawText), `source`, `state`, `message`, `error`, `locations`, `duplicates`, `createdAt` | `jobId` = 宿主 UUID；`state ∈ {Queued,Uploading,Parsing,Embedding,Completed,PartiallyFailed,Failed,Cancelling,Cancelled,Interrupted}`（06 实测形状；`Interrupted` 是重启后对未完成任务的标记） |
 | `Citation` | `index`, `docpath`, `title`, `score`, `snippet`, `url` | `index` = 消息内 1 起序号，`docpath` 指向 `KnowledgeDocument` |
 | `KnowledgeThreadMapping` | `sessionId`, `workspaceSlug`, `threadSlug`, `mode`(rag/agent), `createdAt` | 主键 `(sessionId, mode)`；`sessionId` 为 OrbytideUI 会话 id |
 | `EmbeddingProfile` | `provider`, `model`, `dimensions`, `vectorDb`, `chunkSize`, `chunkOverlap` | `(provider, model, dimensions)` 组合唯一；改配置必须重建索引 |
@@ -228,7 +271,7 @@
 | 03 双进程托管与自动初始化 | 02 | S | ✅ server+collector 同时 ready，绑定 127.0.0.1，kill 后无残留（`2b6cefd` → 本阶段） |
 | 04 类型化客户端与 IPC | 03 | S | 契约生成一致、无页面直连 |
 | 05 原生知识空间 | 04 | S | ✅ 工作区 CRUD 全走 UI，无浏览器；伪造的「空间固定」已移除 |
-| 06 文档库与采集任务 | 05 | S | 上传 200 但 success=false 被正确识别 |
+| 06 文档库与采集任务 | 05 | S | ✅ 上传 200 但 success=false 被正确识别；重复导入不静默翻倍；预览不穿越路径（`KnowledgeE2E` 75 项） |
 | 07 嵌入与向量索引 | 06 | S | update-embeddings 完成后 vector-count 增长 |
 | 08 统一 RAG 对话与引用 | 07 + ChatPipeline | S | 引用可点击回原文，停止/重试不丢引用 |
 | 09 模型/密钥/工作区设置统一 | 04 | P（与 05-08） | 只有一套 provider 配置 |

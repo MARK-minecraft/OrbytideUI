@@ -36,7 +36,11 @@ function renderAnything() {
           <span>${esc(kbStateLabel(a))}</span>
         </div>
       </div>
-      <div class="kb-body">
+      <div class="kb-tabs">
+        <button class="${state.kbDocTab === 'spaces' ? 'on' : ''}" data-kbtab="spaces">知识空间</button>
+        <button class="${state.kbDocTab === 'documents' ? 'on' : ''}" data-kbtab="documents">文档库</button>
+      </div>
+      <div class="kb-body ${state.kbDocTab === 'spaces' ? '' : 'hidden'}" id="kbSpacesPane">
         <aside class="kb-list-pane">
           <div class="kb-search"><input class="input" id="kbSearch" placeholder="搜索工作区…" aria-label="搜索工作区"></div>
           <div class="kb-list" id="kbList" role="listbox" aria-label="工作区列表"></div>
@@ -47,13 +51,28 @@ function renderAnything() {
         </aside>
         <section class="kb-detail" id="kbDetail" aria-live="polite"></section>
       </div>
+      <div class="kb-body ${state.kbDocTab === 'documents' ? '' : 'hidden'}" id="kbDocPane"></div>
     </div>`;
 
+  pane.querySelectorAll('[data-kbtab]').forEach(button => {
+    button.addEventListener('click', () => {
+      state.kbDocTab = button.dataset.kbtab;
+      renderAnything();
+    });
+  });
   $('#kbSearch').addEventListener('input', () => renderKbList());
   $('#kbCreate').addEventListener('click', createWorkspace);
   $('#kbNewName').addEventListener('keydown', e => { if (e.key === 'Enter') createWorkspace(); });
   renderKbList();
   renderKbDetail();
+  if (state.kbDocTab === 'documents') {
+    renderDocumentsTab();
+    if (a.ready) {
+      kbRefreshDocuments();
+      post('anything.documents.types', { requestId: newRequestId() });
+      post('anything.jobs.list', { requestId: newRequestId() });
+    }
+  }
   if (a.ready) post('anything.workspaces', { requestId: newRequestId() });
 }
 
@@ -105,7 +124,8 @@ function renderKbList() {
 function selectWorkspace(slug) {
   // No browser confirm(): WebView2 can suppress it silently. When the current workspace has
   // unsaved edits, first surface an inline confirmation; only a second explicit click switches.
-  if (state.kbDirty && slug !== state.kbSelected) {
+  // Nothing is selected means nothing can be lost, so that case switches right away.
+  if (state.kbDirty && state.kbSelected && slug !== state.kbSelected) {
     state.kbSwitchTarget = slug;
     renderKbList();
     renderKbDetail();
@@ -125,6 +145,10 @@ function commitSelectWorkspace(slug) {
   // 拉取详情以刷新设置字段；记录序号以丢弃迟到的旧详情响应。
   state.kbOpenSeq = newRequestId();
   post('anything.workspace.open', { slug, requestId: state.kbOpenSeq });
+  // 成员视图跟着空间走：换一个空间，成员列表也要换。
+  if (state.kbDocTab === 'documents' && state.kbDocView === 'members') {
+    kbRefreshMembers();
+  }
 }
 
 function createWorkspace() {
@@ -165,10 +189,11 @@ function renderKbDetail() {
 
 function renderKbSwitchConfirm(detail, w) {
   const target = state.kbWorkspaces.find(x => x.slug === state.kbSwitchTarget);
+  const currentName = w ? (w.name || w.slug) : '当前未选中的空间';
   detail.innerHTML = `
     <div class="sect-title"><b>未保存的更改</b></div>
     <div class="ws-warn">
-      当前工作区「${esc(w.name)}」有未保存的更改，切换到「${esc(target ? (target.name || target.slug) : state.kbSwitchTarget)}」将丢弃这些更改。
+      当前工作区「${esc(currentName)}」有未保存的更改，切换到「${esc(target ? (target.name || target.slug) : state.kbSwitchTarget)}」将丢弃这些更改。
     </div>
     <div style="display:flex;gap:8px;margin-top:12px">
       <button class="btn danger" id="kbSwitchConfirm">丢弃并切换</button>

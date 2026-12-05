@@ -1,0 +1,86 @@
+diff --git a/services/anythingllm/server/endpoints/system.js b/services/anythingllm/server/endpoints/system.js
+index eebf4cc..ba09cf7 100644
+--- a/services/anythingllm/server/endpoints/system.js
++++ b/services/anythingllm/server/endpoints/system.js
+@@ -854,7 +854,11 @@ function systemEndpoints(app) {
+         const userRecord = await User.get({ id: user.id });
+         const oldPfpFilename = userRecord.pfpFilename;
+         if (oldPfpFilename) {
+-          const storagePath = path.join(__dirname, "../storage/assets/pfp");
++          // orbytide patch P-007: the upload destination already follows STORAGE_DIR, so the
++          // delete path has to follow it as well or it would look in the install tree.
++          const storagePath = process.env.STORAGE_DIR
++            ? path.join(process.env.STORAGE_DIR, "assets/pfp")
++            : path.join(__dirname, "../storage/assets/pfp");
+           const oldPfpPath = path.join(
+             storagePath,
+             normalizePath(userRecord.pfpFilename)
+@@ -941,7 +945,11 @@ function systemEndpoints(app) {
+         const oldPfpFilename = userRecord.pfpFilename;
+ 
+         if (oldPfpFilename) {
+-          const storagePath = path.join(__dirname, "../storage/assets/pfp");
++          // orbytide patch P-007: the upload destination already follows STORAGE_DIR, so the
++          // delete path has to follow it as well or it would look in the install tree.
++          const storagePath = process.env.STORAGE_DIR
++            ? path.join(process.env.STORAGE_DIR, "assets/pfp")
++            : path.join(__dirname, "../storage/assets/pfp");
+           const oldPfpPath = path.join(
+             storagePath,
+             normalizePath(oldPfpFilename)
+diff --git a/services/anythingllm/server/prisma/schema.prisma b/services/anythingllm/server/prisma/schema.prisma
+index 65cfd6c..6e243d0 100644
+--- a/services/anythingllm/server/prisma/schema.prisma
++++ b/services/anythingllm/server/prisma/schema.prisma
+@@ -12,7 +12,11 @@ generator client {
+ // }
+ datasource db {
+   provider = "sqlite"
+-  url      = "file:../storage/anythingllm.db"
++  // orbytide patch P-007: the host owns the database location. The upstream relative path
++  // (file:../storage/anythingllm.db) always lands inside the install tree, which a desktop
++  // build may not be able to write to. DATABASE_URL carries an absolute path in the user
++  // data root instead; Prisma 5.3.1 accepts an absolute file: URL on Windows.
++  url      = env("DATABASE_URL")
+ }
+ 
+ model api_keys {
+diff --git a/services/anythingllm/server/prisma/seed-bootstrap.mjs b/services/anythingllm/server/prisma/seed-bootstrap.mjs
+index 9c5282c..b87e7a8 100644
+--- a/services/anythingllm/server/prisma/seed-bootstrap.mjs
++++ b/services/anythingllm/server/prisma/seed-bootstrap.mjs
+@@ -21,9 +21,14 @@ const serverRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), ".
+ const prismaCli = path.join(serverRoot, "node_modules", "prisma", "build", "index.js");
+ const schema = path.join(serverRoot, "prisma", "schema.prisma");
+ 
+-// The schema keeps the upstream relative path (file:../storage/anythingllm.db). The host
+-// redirects where that actually lands via a directory junction at serverRoot/storage, so the
+-// database lives in the user data root while Prisma still sees a relative path it can open.
++// The schema reads the database location from DATABASE_URL (orbytide patch P-007), and the
++// host points it at an absolute path inside the user data root. The install tree is never
++// written to, so the app also works from a read-only installation directory.
++if (!process.env.DATABASE_URL) {
++  console.error("bootstrap failed: DATABASE_URL is not set");
++  process.exit(1);
++}
++
+ function migrate() {
+   execFileSync(process.execPath, [prismaCli, "migrate", "deploy", "--schema", schema], {
+     cwd: serverRoot,
+diff --git a/services/anythingllm/server/utils/prisma/index.js b/services/anythingllm/server/utils/prisma/index.js
+index 4fd9462..f15f752 100644
+--- a/services/anythingllm/server/utils/prisma/index.js
++++ b/services/anythingllm/server/utils/prisma/index.js
+@@ -8,6 +8,12 @@ const { PrismaClient } = require("@prisma/client");
+ const logLevels = ["error", "info", "warn"]; // add "query" to debug query logs
+ const prisma = new PrismaClient({
+   log: logLevels,
++  // orbytide patch P-007: honour the host-provided database location. A client generated from
++  // the patched schema reads DATABASE_URL on its own, but the explicit override also works
++  // with a client that was generated before the patch was applied.
++  ...(process.env.DATABASE_URL
++    ? { datasources: { db: { url: process.env.DATABASE_URL } } }
++    : {}),
+ });
+ 
+ module.exports = prisma;

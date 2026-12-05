@@ -9,5 +9,6 @@
   <ItemGroup>
     <Compile Include="..\..\prototype\AnythingClient.cs" Link="AnythingClient.cs" />
     <Compile Include="..\..\prototype\SseDecoder.cs" Link="SseDecoder.cs" />
+    <Compile Include="..\..\prototype\DocumentSafety.cs" Link="DocumentSafety.cs" />
   </ItemGroup>
 </Project>

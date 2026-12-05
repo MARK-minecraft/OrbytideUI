@@ -21,9 +21,14 @@ const serverRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), ".
 const prismaCli = path.join(serverRoot, "node_modules", "prisma", "build", "index.js");
 const schema = path.join(serverRoot, "prisma", "schema.prisma");
 
-// The schema keeps the upstream relative path (file:../storage/anythingllm.db). The host
-// redirects where that actually lands via a directory junction at serverRoot/storage, so the
-// database lives in the user data root while Prisma still sees a relative path it can open.
+// The schema reads the database location from DATABASE_URL (orbytide patch P-007), and the
+// host points it at an absolute path inside the user data root. The install tree is never
+// written to, so the app also works from a read-only installation directory.
+if (!process.env.DATABASE_URL) {
+  console.error("bootstrap failed: DATABASE_URL is not set");
+  process.exit(1);
+}
+
 function migrate() {
   execFileSync(process.execPath, [prismaCli, "migrate", "deploy", "--schema", schema], {
     cwd: serverRoot,

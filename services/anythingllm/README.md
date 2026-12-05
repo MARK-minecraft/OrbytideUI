@@ -15,7 +15,9 @@ engine. It is source, not a copy of the reference checkout: the app never looks 
 services/anythingllm/
 ├─ server/          Express API, Prisma schema + migrations + seed, agents, jobs
 ├─ collector/       document parsing service (pdf/docx/xlsx/epub/mbox/audio/image/txt)
-├─ patches/         0001 bind loopback, 0002 headless static skip, 0004 immutable epub2 tarball
+├─ patches/         0001 bind loopback, 0002 headless static skip, 0004 immutable epub2 tarball,
+│                   0005 no secrets in the install dir, 0006 collector hotdir, 0007 DATABASE_URL,
+│                   0008 embedding model mirror, 0009 vector search without a chat provider
 ├─ prepare.ps1      install frozen deps + generate Prisma client
 ├─ refresh.ps1      re-copy from a clean upstream tree and reapply patches
 └─ UPSTREAM.json    provenance, tree hashes, exclusion list, patch registry
@@ -61,6 +63,7 @@ Environment the launcher is expected to set:
 | `DISABLE_SWAGGER_DOCS=true` | upstream switch; keeps `/api/docs` off |
 | `DISABLE_TELEMETRY=true` | no outbound telemetry |
 | `STORAGE_DIR` | documents, vector cache, generated images, uploads |
+| `DATABASE_URL` | absolute `file:` URL of the Prisma database inside the user data root (patch P-007) |
 
 Smoke test (installs nothing, uses a temporary `STORAGE_DIR` and temporary ports):
 
@@ -70,14 +73,20 @@ Smoke test (installs nothing, uses a temporary `STORAGE_DIR` and temporary ports
 
 ## Patches
 
-Both patches exist to make a desktop build safe and quiet; neither changes retrieval,
-chat, or the database.
+The patches make a desktop build safe, quiet and self-contained. None of them changes
+retrieval, chat or the document semantics; they only change *where* things live and *how*
+the processes bind.
 
 | id | file | change |
 | --- | --- | --- |
 | P-001 | `server/utils/boot/index.js`, `collector/index.js` | `listen(port, host)`; default loopback, `SERVER_HOST` / `COLLECTOR_HOST` override |
 | P-002 | `server/index.js` | `HEADLESS=true` skips `public/` and the MetaGenerator fallback |
+| P-003 | `server/utils/helpers/updateENV.js` | the `.env` dump goes to `<STORAGE_DIR>/runtime.env` instead of the install dir, so no `SIG_KEY` / `SIG_SALT` is written beside the sources (`0005`) |
 | P-004 | `collector/package.json`, `collector/yarn.lock` | same epub2 commit via immutable codeload tarball; no `git ls-remote #main` |
+| P-006 | `collector/utils/constants.js`, `collector/utils/files/index.js` | the collector watches `COLLECTOR_HOTDIR` (the user data root) instead of its own install tree, and wipes the same folder |
+| P-007 | `server/prisma/schema.prisma`, `server/utils/prisma/index.js`, `server/prisma/seed-bootstrap.mjs`, `server/endpoints/system.js` | the database location comes from `DATABASE_URL` (an absolute path in the user data root) instead of the hardcoded `file:../storage/anythingllm.db`; the profile-picture delete path follows `STORAGE_DIR` |
+| P-008 | `server/utils/EmbeddingEngines/native/index.js` | the embedding model can be downloaded from `EMBEDDING_MODEL_HOST` when the Hugging Face hub is unreachable |
+| P-009 | `server/endpoints/api/workspace/index.js` | `/workspace/:slug/vector-search` falls back to the embedding engine when no chat provider can be built, instead of answering 500 |
 
 Reapply after re-vendoring:
 
@@ -85,10 +94,13 @@ Reapply after re-vendoring:
 .\refresh.ps1 -Reference C:\path\to\anything-llm -ApplyPatches
 ```
 
+P-007 changes the Prisma schema, so the client has to be regenerated afterwards:
+
+```powershell
+.\prepare.ps1 -SkipInstall
+```
+
 ## Known gaps
 
-- Prisma still writes `server/storage/anythingllm.db` because `schema.prisma` hardcodes the
-  relative path. Moving the database to the user data root is phase 03; until then the
-  `server/` folder must be writable.
 - `swagger/` stays because the API modules `require` it. The UI is turned off with the
   upstream `DISABLE_SWAGGER_DOCS=true` switch, and the app never navigates to `/api/docs`.

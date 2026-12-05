@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>KnowledgeProbe</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- The knowledge rules and the job store are plain logic; the probe links them directly
+         so the safety decisions and the persistence behaviour are tested without the app. -->
+    <Compile Include="..\..\prototype\DocumentSafety.cs" Link="DocumentSafety.cs" />
+    <Compile Include="..\..\prototype\IngestionJob.cs" Link="IngestionJob.cs" />
+    <!-- DocumentSafety reads the collector's accepted-types DTO. -->
+    <Compile Include="..\..\prototype\AnythingClient.cs" Link="AnythingClient.cs" />
+    <Compile Include="..\..\prototype\DataRoot.cs" Link="DataRoot.cs" />
+    <!-- The duplicate index, the host-side preview and the concurrency gate are the three
+         rules the document library depends on; they are plain logic and are tested here. -->
+    <Compile Include="..\..\prototype\DocumentIndex.cs" Link="DocumentIndex.cs" />
+    <Compile Include="..\..\prototype\DocumentPreview.cs" Link="DocumentPreview.cs" />
+    <Compile Include="..\..\prototype\ConcurrencyGate.cs" Link="ConcurrencyGate.cs" />
+  </ItemGroup>
+  <!-- PrototypeLog is a thin wrapper over LogCenter, which needs the whole app; the probe
+       only needs the messages, so it provides its own (ProbeLogShim.cs). -->
+</Project>

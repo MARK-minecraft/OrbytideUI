@@ -400,3 +400,101 @@ tools/run-tests.ps1
 2. 06 需要文档级 DTO（`DocumentItem` 的 `pinned`/`watched`/`docPath`）与文件夹接口，`AnythingClient` 需继续扩展，但不得引入裸 HTTP。
 3. 06 的采集任务要走 collector，而不是只把文件丢进目录；上游解析在 collector 侧完成。
 4. 07 的嵌入指纹要落在空间维度，与本阶段的 `WorkspaceSettings` 字段集互不覆盖。
+
+---
+
+## 06 文档库、采集与任务中心
+
+日期：2026-12-05
+基线提交：`4fa7749`（05 原生知识空间管理与设置界面）
+
+### 改动
+
+| 文件 | 类型 | 内容 |
+|---|---|---|
+| `prototype/Ipc/Contracts.cs` | 修改 | ToWeb 增 `anything.documents.members`/`anything.documents.duplicates`/`anything.documents.preview`；`anything.documents` 增 `view`/`folder`/`folders`/`totalCount`/`hasMore`/`offset`/`limit`；`anything.documents.imported` 增 `duplicates`/`importedCount`/`skippedCount`；ToHost 增 `anything.documents.members/open/preview/duplicates`，`list` 增 `search`/`sort`，`import` 增 `duplicatePolicy` |
+| `prototype/AnythingDocumentsBridge.cs` | 新增 | 文档库与空间成员两个视图；宿主侧筛选/搜索/排序/分页；重复检测与导入决策；宿主侧预览与"打开原文件" |
+| `prototype/DocumentIndex.cs` | 新增 | `<dataRoot>/knowledge/document-index.json`：SHA-256 + 名称/大小指纹，重复检测的唯一依据 |
+| `prototype/DocumentPreview.cs` | 新增 | 只读预览：拒绝 `..`/绝对路径/超过两段的 location，单次最多 12 万字符 |
+| `prototype/DocumentSafety.cs` | 新增 | 哈希计算、扩展名白名单（从 collector 的 `accepted-file-types` 推导，不硬编码） |
+| `prototype/IngestionService.cs` | 新增 | 真实并发上限（`ConcurrencyGate`）、幂等重试、仅嵌入路径、取消、重启后标记中断 |
+| `prototype/IngestionJob.cs` | 新增 | 任务模型与落盘存储（`jobs.json`），状态机含 `Interrupted` |
+| `prototype/ConcurrencyGate.cs` | 新增 | 可测的并发闸门（`AcquireAsync`，`Running`/`Waiting`/`Limit`） |
+| `prototype/TestFixtures.cs` | 新增 | 自建 TXT/MD/PDF/DOCX 夹具，无第三方素材，无许可义务 |
+| `prototype/AnythingClient.cs` | 修改 | 文档/文件夹/成员/删除/固定/上传链接/原始文本接口；`VectorSearchAsync` 按上游真实形状（`results[].metadata`）重写；`GetWorkspaceAsync` 兼容数组；`SendImportAsync` 把"文件解析失败"当成失败结果而不是异常 |
+| `prototype/AnythingEngine.cs` | 修改 | 数据目录、`DATABASE_URL`、`EMBEDDING_MODEL_HOST`、collector hotdir 注入（P-006/P-007/P-008） |
+| `prototype/AnythingManager.cs` | 修改 | 暴露 `DocumentsDir` |
+| `prototype/MainWindow.xaml.cs` | 修改 | `IngestionService` 接线（客户端 + 任务变更推送） |
+| `prototype/IpcRouter.cs` | 修改 | 4 条新 ToHost 命令路由 |
+| `prototype/web/js/documents.js` | 新增 | 文档库/空间成员双视图、搜索防抖 220 ms、排序、文件夹、分页、逐行预览与移出、徽标、重复对话框（逐文件 跳过/保留副本/重新嵌入）、预览弹窗、任务中心筛选与错误详情 |
+| `prototype/web/js/panels/messages.js` | 修改 | 3 个新事件登记进 `PANEL_EVENTS`；`anything.documents` 读 `totalCount`/`hasMore`；任务完成刷新文档库 |
+| `prototype/web/js/knowledge.js` | 修改 | 切空间刷新成员；修复删除选中空间后 `kbDirty` 残留导致的空指针 |
+| `prototype/web/styles/panels.css` | 修改 | 视图切换、文档栏、分页、模态、重复对话框、预览、任务筛选样式 |
+| `services/anythingllm/server/endpoints/api/workspace/index.js` | 修改 | **P-009**：纯向量检索不再强制要求聊天 Provider |
+| `services/anythingllm/patches/0006-collector-hotdir-outside-install.patch` | 新增 | collector 上传目录移出安装树 |
+| `services/anythingllm/patches/0007-prisma-database-url-from-env.patch` | 新增 | 数据库位置与删除路径都跟随 `STORAGE_DIR` |
+| `services/anythingllm/patches/0008-embedding-model-host.patch` | 新增 | 嵌入模型可从镜像下载 |
+| `services/anythingllm/patches/0009-vector-search-without-chat-provider.patch` | 新增 | 见上 |
+| `tools/KnowledgeE2E/` | 新增 | 真实引擎 E2E：导入/嵌入/召回/重复/预览/重启/取消/删除/成员视图，16 节 75 项 |
+| `tools/KnowledgeProbe/` | 新增 | 无引擎的宿主侧规则探针（索引、哈希、预览路径、并发闸门），118 项 |
+| `tools/AnythingClientProbe/Program.cs` | 修改 | `[7]` 改用真实上游信封做映射断言；新增 `[32]` 解析失败不抛异常 |
+| `tools/WebProbe/probe.mjs` | 修改 | `[11]` 改为重复优先的导入流程；新增 `[12]` 成员视图/搜索/排序/分页/预览/任务筛选 |
+| `tools/run-tests.ps1` | 修改 | 纳入 `KnowledgeE2E`（未准备引擎或无模型时 SKIP 且退出 0） |
+
+### 真实命令与结果
+
+```
+dotnet build prototype/NativeAssistantPrototype.csproj
+  已成功生成。0 个警告 0 个错误
+
+ORBYTIDE_EMBEDDING_MODEL_HOST="https://hf-mirror.com" dotnet run --project tools/KnowledgeE2E
+  [1] engine is up (state=Ready)        server/collector 均健康
+  [3]-[5] fixture.txt/md/pdf/docx      全部导入成功，均有真实标题
+  [6] 解析失败（非 zip 的 .docx）      success=false、documents=0、有原因
+  [7] 原始文本                         标题为上游 slug：e2e-原始文本.txt
+  [8] 文件夹                           扁平分页形状，folder/totalCount/hasMore/error 齐备
+  [9] 接受类型                         从 collector 读取，txt/pdf 均在列
+  [10] 重复导入                        hash 命中、跳过不增长、保留副本增长、重新嵌入不上传
+  [11] 宿主预览                        正文/标题/未截断/拒绝 ../anythingllm.db
+  [12] 重启后任务                      标记 Interrupted、不再运行、可重试
+  [13] 取消                            结束为 Cancelled 且有解释、可重试
+  [14] 永久删除                        请求被接受、文档离开文档库
+  [15] 嵌入与检索                      召回夹具、引用带回文档路径   ← P-009 后首次真实通过
+  [16] 空间成员                        成员带 location/workspaceId/pinned/metadata，且不含 pageBody
+  ALL PASS（75 项）
+
+tools/run-tests.ps1
+  IpcGen 0/0 | IpcProbe 32 | AgentTools 65 | SessionProbe 48 | LogProbe 22
+  ProxyProbe 4 | WebProbe 186 | AnythingRuntimeProbe 47 | AnythingClientProbe 123
+  KnowledgeProbe 118 | KnowledgeE2E 75
+  720 checks passed in 37.3s
+```
+
+### 本阶段解决的实际问题
+
+1. **`GET /v1/workspace/:slug` 的 `workspace` 是数组**。05 文档已写明"来自 `_findMany`，可能是数组"，但 `AnythingClient` 仍按对象反序列化，真实调用直接 `JsonException`。本轮改为 `JsonElement` + 两种形状都能读（`FirstWorkspace`），并由 E2E `[16]` 真实触发验证。
+2. **`vector-search` 的返回形状一直是错的**。客户端按 `{sources:[…]}` 解析，上游实际返回 `{results:[{id,text,metadata:{…},distance,score}]}`；此前只有 stub 测试，所以"通过"是假的。现已按上游源码重写并把探针改成真实信封断言。
+3. **纯向量检索不该需要聊天 Provider**。上游 `/vector-search` 为复用 `embedTextInput` 去构造聊天 Provider，桌面端默认没有云 Key，于是**永远 500**。补丁 **P-009** 让它在无法构造 Provider 时回退到嵌入引擎。
+4. **解析失败被当成异常抛出**。无法解析的文件上游回 `HTTP 500 + {error:"A processing error occurred."}`，客户端原来直接抛 `AnythingApiException`，界面只能显示"HTTP 500"。现在按"文件级失败"返回 `success=false` + 原因；401/403/429 仍然抛（那不是文件的问题）。
+5. **`File.Delete` 抢不过 collectors 的文件句柄**。夹具重写用"删旧文件再建"会偶发 `UnauthorizedAccessException`；改为内存内组装后单次 `WriteAllBytes`，不再需要删除。
+6. **重复导入的"以下哪个"不确定**。`DocumentIndex` 原来取最早的匹配项，`keep` 之后会指向第一份而不是用户刚处理的那份。改为最新优先，并把 `Record` 的替换项移到队尾，使"最新"有确定含义。
+7. **删除选中空间后的空指针**。删除当前空间后 `kbDirty` 仍为 true，下一次选择会先弹"切换确认"，`renderKbSwitchConfirm` 解引用已置空的空间对象。已修（`selectWorkspace` 只在确有选中时确认；`renderKbSwitchConfirm` 容空）。
+8. **分页按钮的可用态滞后**。`#kbPrevPage`/`#kbNextPage` 的 `disabled` 只在整体重渲染时设置，翻页后按钮不更新；改为 `renderDocList` 内同步更新。
+9. **WebProbe 的断言比实现更宽松**。"解析失败"用例原来用一个 32 字节文本文件，上游能正常解析，断言 `!success || documents==1` 恒真——测了个寂寞。改为真正非 zip 的 `.docx` + 严格断言 `!success`、`documents` 为空、有原因，并因此在产品里发现了第 4 条缺陷。
+
+### 未验证项（不得视为通过）
+
+- 未做 GUI 人工验证：文档库/成员双视图、重复对话框、预览弹窗只在 jsdom 下验证过结构与交互契约，未在真实 WebView2 中看过渲染与滚动。
+- 未验证 1000+ 文档的大库：宿主侧筛选/排序/分页是内存操作，每次都要拉整棵树（`GET /documents` 无 folder）；规模上限未测。
+- 未验证 `anything.documents.open` 在真实系统里的行为（会调 `Process.Start(UseShellExecute)` 打开原文件），只保证"仅在用户按按钮后才执行"。
+- 未验证 URL 采集（`upload-link`）的真实解析效果：客户端与 IPC 已就位，E2E 未覆盖（需要外网可达的页面）。
+- 未验证 `prepare.ps1` 从零安装的 sharp 二进制获取：本机 `collector/node_modules/@img/sharp-win32-x64` 已在位且 `require('sharp')` 可用，lockfile 里也是可选依赖（不依赖 install hook），但未做一次干净重装验证。
+- `EMBEDDING_MODEL_HOST` 目前只由 `ORBYTIDE_EMBEDDING_MODEL_HOST` 环境变量注入，设置界面留到 07。
+- 未做 07 的嵌入指纹与模型缓存治理：当前模型落在 `<dataRoot>/knowledge/anythingllm/storage/models`，首次仍需下载。
+
+### 下一阶段（07）注意事项
+
+1. `DocumentIndex` 只是"提示"，不是真相：库里被外部删除的文档会留下过期条目。07 做"重建索引"时要按真实库内容回填，而不是信任 `document-index.json`。
+2. 嵌入指纹要落在**空间维度**，与 `WorkspaceSettings` 互不覆盖；`update-embeddings` 才是真正入库的调用，`vector-count` 增长才算完成。
+3. 模型缓存要进设置页并显示体积/来源；`EMBEDDING_MODEL_HOST` 应成为可保存的设置项，而不是只认环境变量。
+4. `IngestionService` 的并发上限目前是常量；07 的批量嵌入（`embed-progress` 轮询）接入后需要按引擎能力调。

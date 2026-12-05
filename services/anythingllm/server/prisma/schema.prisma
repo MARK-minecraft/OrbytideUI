@@ -12,7 +12,11 @@ generator client {
 // }
 datasource db {
   provider = "sqlite"
-  url      = "file:../storage/anythingllm.db"
+  // orbytide patch P-007: the host owns the database location. The upstream relative path
+  // (file:../storage/anythingllm.db) always lands inside the install tree, which a desktop
+  // build may not be able to write to. DATABASE_URL carries an absolute path in the user
+  // data root instead; Prisma 5.3.1 accepts an absolute file: URL on Windows.
+  url      = env("DATABASE_URL")
 }
 
 model api_keys {

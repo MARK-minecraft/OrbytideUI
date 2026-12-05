@@ -191,8 +191,65 @@ public sealed partial class MainWindow
                 case "anything.search":
                     await SearchAnythingAsync(message);
                     break;
-                case "anything.upload":
-                    await AnythingUploadAsync(message);
+                case "anything.documents.list":
+                    await ListAnythingDocumentsAsync(message);
+                    break;
+                case "anything.documents.members":
+                    await ListAnythingWorkspaceMembersAsync(message);
+                    break;
+                case "anything.documents.duplicates":
+                    CheckAnythingDocumentDuplicates(message);
+                    break;
+                case "anything.documents.preview":
+                    PreviewAnythingDocument(message);
+                    break;
+                case "anything.documents.open":
+                    OpenAnythingDocument(message);
+                    break;
+                case "anything.documents.types":
+                    await ListAnythingDocumentTypesAsync(GetString(message, "requestId"));
+                    break;
+                case "anything.documents.pick":
+                    PickAnythingDocuments(message);
+                    break;
+                case "anything.documents.import":
+                    await ImportAnythingDocumentsAsync(message);
+                    break;
+                case "anything.documents.importLink":
+                    ImportAnythingLink(message);
+                    break;
+                case "anything.documents.importText":
+                    ImportAnythingText(message);
+                    break;
+                case "anything.documents.createFolder":
+                    await CreateAnythingFolderAsync(message);
+                    break;
+                case "anything.documents.removeFolder":
+                    await RemoveAnythingFolderAsync(message);
+                    break;
+                case "anything.documents.move":
+                    await MoveAnythingDocumentsAsync(message);
+                    break;
+                case "anything.documents.delete":
+                    await DeleteAnythingDocumentsAsync(message);
+                    break;
+                case "anything.documents.embed":
+                    await UpdateAnythingEmbeddingsAsync(message);
+                    break;
+                case "anything.documents.pin":
+                    await PinAnythingDocumentAsync(message);
+                    break;
+                case "anything.jobs.list":
+                    ListIngestionJobs(GetString(message, "requestId"));
+                    break;
+                case "anything.jobs.cancel":
+                    CancelIngestionJob(message);
+                    break;
+                case "anything.jobs.retry":
+                    RetryIngestionJob(message);
+                    break;
+                case "anything.jobs.clear":
+                    ClearIngestionJobs(message);
                     break;
                 case "ide.open":
                     await OpenIdeAsync();

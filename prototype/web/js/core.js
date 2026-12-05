@@ -19,7 +19,6 @@ let activeAssistantBody = null;
 let activeAssistantText = '';
 let activeAssistantRow = null;
 let activeSystemPrompt = '';
-let pendingAnythingUpload = null;
 let pendingRegenerate = false;
 let queuedRegenerate = null;
 const trail = [];

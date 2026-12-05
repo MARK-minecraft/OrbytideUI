@@ -24,6 +24,7 @@ public sealed partial class MainWindow : System.Windows.Window
     private readonly WorkspaceFileService workspaceFiles;
     private readonly IdeServer ide;
     private readonly AnythingManager anything;
+    private readonly IngestionService ingestion;
     private readonly List<StoredConversation> conversations = [];
     private readonly List<OllamaChatTurn> turns = [];
     private ChatSettings settings;
@@ -91,6 +92,9 @@ public sealed partial class MainWindow : System.Windows.Window
         anything = new AnythingManager(
             KnowledgeRoot(dataRoot),
             FindAnythingServiceRoot());
+        // Import jobs outlive the window: they are written next to the other user data and
+        // read back on the next launch, so a job interrupted by a restart is visible as such.
+        ingestion = new IngestionService(anything.Client, SendIngestionJobsChanged);
         proxyStore = new ProxyStore(dataRoot);
         proxyConfig = proxyStore.Load();
         // A previous hard kill could have left the user's system proxy pointing at a dead port.
@@ -589,6 +593,46 @@ public sealed partial class MainWindow : System.Windows.Window
         && property.TryGetInt32(out var value)
             ? value
             : 0;
+
+    /// <summary>
+    /// Reads an optional integer. A missing or non-numeric value yields null, which the
+    /// knowledge code reads as "the caller did not ask for a specific page".
+    /// </summary>
+    private static int? GetInt(JsonElement element, string propertyName)
+    {
+        if (element.ValueKind != JsonValueKind.Object) return null;
+        if (!element.TryGetProperty(propertyName, out var property)) return null;
+        if (property.ValueKind == JsonValueKind.Number && property.TryGetInt32(out var value)) return value;
+        if (property.ValueKind == JsonValueKind.String && int.TryParse(property.GetString(), out var parsed)) return parsed;
+        return null;
+    }
+
+    /// <summary>
+    /// Reads a list of strings. Both a JSON array and a single string are accepted, so the
+    /// page may send one workspace slug or several.
+    /// </summary>
+    private static List<string> GetStringList(JsonElement element, string propertyName)
+    {
+        var values = new List<string>();
+        if (element.ValueKind != JsonValueKind.Object) return values;
+        if (!element.TryGetProperty(propertyName, out var property)) return values;
+
+        if (property.ValueKind == JsonValueKind.String)
+        {
+            var single = property.GetString();
+            if (!string.IsNullOrWhiteSpace(single)) values.Add(single!);
+            return values;
+        }
+
+        if (property.ValueKind != JsonValueKind.Array) return values;
+        foreach (var item in property.EnumerateArray())
+        {
+            if (item.ValueKind != JsonValueKind.String) continue;
+            var value = item.GetString();
+            if (!string.IsNullOrWhiteSpace(value)) values.Add(value!);
+        }
+        return values;
+    }
 
     private static long GetInt64(JsonElement element, string propertyName) =>
         element.ValueKind == JsonValueKind.Object

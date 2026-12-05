@@ -11,6 +11,14 @@
       LogProbe       one log folder, seven-day rotation, crash co-location, legacy migration
       ProxyProbe     optional proxy extension detected from the binary, not from source files
       WebProbe       the page under jsdom: escaping, rendering, session list, IPC contract
+      AnythingRuntimeProbe  the engine lifecycle, ports, health and data root
+      AnythingClientProbe   the typed AnythingLLM client against a stub transport
+      KnowledgeProbe        the document library: hashing, duplicates, preview, job store, gate
+      KnowledgeE2E          the real engine: import, embed, search, duplicates, deletion
+
+    The last one starts node and needs an embedding model. It reports SKIP (exit 0) when the
+    engine is not prepared or the model host is unreachable, so the default run stays usable
+    offline; on a blocked network set ORBYTIDE_EMBEDDING_MODEL_HOST to a mirror.
 
     Exit code is 0 only when all of them pass, so this can be the CI entry point.
 
@@ -39,6 +47,12 @@ $steps = @(
     @{ Name = 'WebProbe'; Kind = 'node';   Dir = 'WebProbe';       Args = @('probe.mjs') }
     @{ Name = 'AnythingRuntimeProbe'; Kind = 'dotnet'; Dir = 'AnythingRuntimeProbe'; Args = @('run', '--nologo', '-v', 'q') }
     @{ Name = 'AnythingClientProbe'; Kind = 'dotnet'; Dir = 'AnythingClientProbe'; Args = @('run', '--nologo', '-v', 'q') }
+    @{ Name = 'KnowledgeProbe'; Kind = 'dotnet'; Dir = 'KnowledgeProbe'; Args = @('run', '--nologo', '-v', 'q') }
+    # The only test that starts the real engine and imports real files. It reports SKIP and
+    # exits 0 when the vendored engine has not been prepared or when no embedding model can be
+    # reached, so it is safe in the default run; set ORBYTIDE_EMBEDDING_MODEL_HOST to a mirror
+    # (for example https://hf-mirror.com) on a network where the Hugging Face hub is blocked.
+    @{ Name = 'KnowledgeE2E'; Kind = 'dotnet'; Dir = 'KnowledgeE2E'; Args = @('run', '--nologo', '-v', 'q') }
 )
 
 if ($Only) {

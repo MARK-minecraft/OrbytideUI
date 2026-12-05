@@ -216,6 +216,11 @@ GET  /accepts                 支持的类型探测
 6. **线程与工作区分离**：线程消息不回写工作区 `chats`，两套历史不能混用（ADR-0002）。
 7. **内部端点的 302**：未登录访问 `/api/*` 会重定向到登录页，HTTP 客户端默认跟随会拿到 HTML，必须在客户端禁用自动重定向并把 3xx 当作"未认证"。
 8. **env-dump 泄露面**：返回含路径与密钥占位，永不进页面/日志明文。
+9. **`GET /v1/workspace/:slug` 的 `workspace` 是数组**（`Workspace._findMany` 的结果，0 或 1 个元素），不是对象；按对象反序列化会直接失败（05 已记录、06 才在客户端落实）。
+10. **`POST /v1/workspace/:slug/vector-search` 返回 `{results:[{id,text,metadata:{…},distance,score}]}`**，文档字段全部嵌在 `metadata` 里（`title`/`author`/`docSource`/`chunkSource`/`url`/`published`/`wordCount`/`tokenCount`），**不是** `{sources:[…]}`。向量元数据里**没有** prisma 的 `docpath` 列，本地文件的路径只在 `url: "file://<绝对路径>"` 里。
+11. **纯向量检索曾要求聊天 Provider**：上游只为复用 `embedTextInput` 去构造聊天 Provider，桌面端没有云 Key 时 `/vector-search` 恒 500。已由 P-009 改为回退到嵌入引擎；调用方不必再为此准备聊天配置。
+12. **解析失败是 HTTP 500**：无法解析的文件返回 `500 + {error:"A processing error occurred."}`（没有任何 `documents`）。这是"文件级失败"，不是请求级错误；401/403/429 才是请求被拒。
+13. **`GET /documents` 与 `GET /documents?folder=X` 形状不同**：不带 folder 返回整棵树（`localFiles.items[]`，含 `custom-documents` 文件夹）；带 folder 返回扁平一页（`documents[]` + `totalCount` + `hasMore`）。搜索/排序/分页只能在宿主侧对整棵树做。
 
 ## 6. OrbytideUI 当前已封装（类型化）
 
@@ -255,6 +260,50 @@ GET  /accepts                 支持的类型探测
 | `anything.workspace.update` | ToHost | `slug`/`settings`/`requestId` |
 | `anything.workspace.delete` | ToHost | `slug`/`requestId` |
 
+### 6.3 06 阶段新增客户端方法与 IPC 契约
+
+文档库（全部经 `AnythingClient`，无裸 HTTP）：
+
+| 方法 | 路径 | 返回 DTO | 说明 |
+|---|---|---|---|
+| `ListDocumentsAsync` | `GET /v1/documents`（可选 `folder`/`offset`/`limit`） | `DocumentLibrary` | 不带 folder 是整棵树；带 folder 是扁平一页 |
+| `ListFolderAsync` | `GET /v1/documents?folder=X` | `DocumentFolderPage` | `documents`/`totalCount`/`hasMore` |
+| `GetDocumentAsync` | `GET /v1/document/:name` | `LibraryEntry?` | 单条元数据（不含正文） |
+| `CreateFolderAsync` | `POST /v1/document/create-folder` | `OperationResult` | 空名由界面拒绝 |
+| `RemoveFolderAsync` | `DELETE /v1/document/remove-folder` | `OperationResult` | — |
+| `MoveFilesAsync` | `POST /v1/document/move-files` | `OperationResult` | 只移动文档库文件，不影响空间成员 |
+| `RemoveDocumentsAsync` | `DELETE /v1/system/remove-documents` | `OperationResult` | 传 docpath 数组 |
+| `UpdateEmbeddingsAsync` | `POST /v1/workspace/:slug/update-embeddings` | `EmbedUpdateResult` | **唯一真正入库的调用** |
+| `PinDocumentAsync` | `POST /v1/workspace/:slug/update-pin` | `bool` | 文档级固定（不是空间固定） |
+| `AcceptedFileTypesAsync` | `GET /v1/document/accepted-file-types` | `AcceptedFileTypes` | 扩展名白名单由此推导 |
+| `MetadataSchemaAsync` | `GET /v1/document/metadata-schema` | `MetadataSchema` | 元数据字段不硬编码 |
+| `UploadLinkAsync` | `POST /v1/document/upload-link` | `ImportResult` | 异步，需轮询 |
+| `UploadRawTextAsync` | `POST /v1/document/raw-text` | `ImportResult` | 标题会被上游 slug 化 |
+| `ListWorkspaceMembersAsync` | `GET /v1/workspace/:slug` → `documents` | `List<WorkspaceMember>` | 成员带 `pinStatus`/`watched`/`metadata` |
+
+宿主侧（不经上游，由 `AnythingDocumentsBridge` 计算）：
+
+| 能力 | 依据 | 说明 |
+|---|---|---|
+| 搜索 / 排序 / 分页 | 整棵树 + 宿主内存 | 上游只有文件夹维度的分页，没有搜索与排序 |
+| 重复检测 | `DocumentIndex` 的 SHA-256（强）+ 名称/大小（弱） | 上游会为同一份文件生成新 docId 与新向量集，自己不做去重 |
+| 预览 | `custom-documents/<slug>-<uuid>.json` 的 `pageContent` | 拒绝 `..`/绝对路径/超过两段；单次上限 12 万字符 |
+| 打开原文件 | `url: "file://<绝对路径>"` | 仅在用户按键后 `Process.Start(UseShellExecute)`；文件不存在则不给按钮 |
+
+| IPC 名称 | 方向 | 字段 |
+|---|---|---|
+| `anything.documents` | ToWeb | `error`/`folders`/`folder`/`hasMore`/`items`/`itemsCount`/`limit`/`offset`/`ok`/`requestId`/`totalCount`/`view` |
+| `anything.documents.imported` | ToWeb | `duplicates`/`error`/`importedCount`/`ok`/`requestId`/`skippedCount` |
+| `anything.documents.members` | ToWeb | `error`/`items`/`itemsCount`/`ok`/`requestId`/`slug` |
+| `anything.documents.duplicates` | ToWeb | `error`/`files`/`ok`/`requestId` |
+| `anything.documents.preview` | ToWeb | `canOpenOriginal`/`docAuthor`/`description`/`docSource`/`error`/`location`/`ok`/`originalPath`/`published`/`requestId`/`text`/`title`/`tokenCountEstimate`/`truncated`/`url`/`wordCount` |
+| `anything.documents.list` | ToHost | `folder`/`limit`/`offset`/`requestId`/`search`/`sort`/`view` |
+| `anything.documents.members` | ToHost | `requestId`/`slug` |
+| `anything.documents.duplicates` | ToHost | `files`/`requestId` |
+| `anything.documents.preview` | ToHost | `location`/`requestId` |
+| `anything.documents.open` | ToHost | `location`/`requestId` |
+| `anything.documents.import` | ToHost | `duplicatePolicy`/`files`/`folder`/`metadata`/`requestId`/`workspaces` |
+
 ## 7. 补丁清单（上游文件改动登记）
 
 | 编号 | 文件 | 原因 | 移除条件 | 阶段 |
@@ -264,5 +313,9 @@ GET  /accepts                 支持的类型探测
 | P-003 | `server/utils/helpers/updateENV.js` | `dumpENV()` 在 `NODE_ENV=production` 时把明文 `SIG_KEY`/`SIG_SALT` 写进安装目录 `.env`；改为设 `STORAGE_DIR` 时写 `<STORAGE_DIR>/runtime.env` | 上游支持数据目录隔离 | 03（已应用，补丁文件 `0005-no-env-in-install-dir.patch`） |
 | P-004 | `collector/package.json`、`collector/yarn.lock` | `#main` Git 依赖每次安装都执行 `git ls-remote`；改为同一提交的不可变 codeload tarball + SHA-1/SHA-512 | 上游改用不可变 tarball 或发布同源码 npm 包 | 02（已应用） |
 | P-005 | `server/endpoints/agentFlows.js` | `POST /agent-flows/:uuid/run` 被注释，若 12 阶段需要手动运行 | 上游恢复该路由 | 12（未实施） |
+| P-006 | `collector/utils/constants.js`、`collector/utils/files/index.js` | 上传落盘默认写进安装树（`collector/hotdir`），安装目录可能只读 | 上游支持外部 hotdir | 06（已应用，`0006-collector-hotdir-outside-install.patch`） |
+| P-007 | `server/endpoints/system.js`、`server/prisma/schema.prisma`、`server/utils/prisma/index.js` | 数据库位置与删除路径要跟随 `STORAGE_DIR`，否则会去找安装树 | 上游支持 `DATABASE_URL` | 06（已应用，`0007-prisma-database-url-from-env.patch`） |
+| P-008 | `server/utils/EmbeddingEngines/native/index.js` | 嵌入模型默认从 Hugging Face hub 下载，部分网络不可达 | 上游提供 `remoteHost` | 06（已应用，`0008-embedding-model-host.patch`） |
+| P-009 | `server/endpoints/api/workspace/index.js` | `vector-search` 仅为复用 `embedTextInput` 就构造聊天 Provider，无云 Key 时恒 500 | 上游把嵌入与聊天解耦 | 06（已应用，`0009-vector-search-without-chat-provider.patch`） |
 
 补丁以 `services/anythingllm/patches/*.patch` 形式存放；`refresh.ps1 -Reference <path> -ApplyPatches` 重新复制后按文件名顺序应用，`UPSTREAM.json` 记录当前源码树 SHA-256。

@@ -156,7 +156,10 @@ function writeToServerDocuments({
 // force remove them.
 async function wipeCollectorStorage() {
   const cleanHotDir = new Promise((resolve) => {
-    const directory = path.resolve(__dirname, "../../hotdir");
+    // orbytide patch P-006: wipe the directory the watcher actually uses.
+    const directory = process.env.COLLECTOR_HOTDIR
+      ? path.resolve(process.env.COLLECTOR_HOTDIR)
+      : path.resolve(__dirname, "../../hotdir");
 
     if (!fs.existsSync(directory)) return resolve();
     fs.readdir(directory, (err, files) => {

@@ -92,11 +92,6 @@ function handleWorkEvent(type, payload) {
       showToast(payload.message || '压缩失败');
       break;
     case 'attachment.added': {
-      if (pendingAnythingUpload && payload.file?.id === pendingAnythingUpload.id) {
-        const target = pendingAnythingUpload;
-        pendingAnythingUpload = null;
-        post('anything.upload', { path: payload.file.path, workspace: target.workspace, requestId: newRequestId() });
-      }
       const file = payload.file || {};
       const index = pendingAttachments.findIndex(item => item.id === file.id);
       if (index >= 0) pendingAttachments[index] = { ...file, status: 'ready' };

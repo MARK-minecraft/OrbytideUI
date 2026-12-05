@@ -178,3 +178,80 @@
 .session-menu button:hover{background:var(--hover);color:var(--fg)}.session-menu button.danger:hover{background:rgba(217,101,112,.14);color:var(--g3)}
 .session-rename{width:100%;padding:4px 6px;border:1px solid var(--accent);border-radius:5px;background:var(--bg);color:var(--fg);font-size:12px}
 .linkbtn.on{color:var(--accent)}
+
+/* ---------- 知识库与文档库（Order 05/06） ---------- */
+.kb-root{display:flex;flex-direction:column;height:100%;min-height:0}
+.kb-toolbar{display:flex;align-items:center;gap:12px;padding:10px 14px;border-bottom:1px solid var(--line);flex:none}
+.kb-title{display:flex;flex-direction:column;gap:2px}
+.kb-title b{font-size:13px}
+.kb-status{margin-left:auto;display:inline-flex;align-items:center;gap:6px;font-size:11px;color:var(--fg2)}
+.kb-status .dot{width:7px;height:7px;border-radius:50%;background:var(--fg3)}
+.kb-status .dot.ok{background:#81c995}
+.kb-status .dot.warn{background:#e8a33d}
+.kb-status .dot.bad{background:#f28b82}
+.kb-tabs{display:flex;gap:2px;padding:8px 14px 0;border-bottom:1px solid var(--line);flex:none}
+.kb-tabs button{padding:6px 13px;font-size:12px;color:var(--fg2);background:none;border-radius:8px 8px 0 0}
+.kb-tabs button.on{color:var(--fg);background:var(--hover);font-weight:500}
+.kb-body{display:grid;grid-template-columns:236px 1fr;gap:0;flex:1;min-height:0}
+.kb-list-pane{border-right:1px solid var(--line);display:flex;flex-direction:column;min-height:0;padding:10px}
+.kb-search{margin-bottom:8px}
+.kb-list{flex:1;overflow:auto;display:flex;flex-direction:column;gap:5px;min-height:0}
+.kb-item{display:flex;flex-direction:column;gap:2px;padding:7px 10px;border:1px solid var(--line);border-radius:9px;background:none;text-align:left;width:100%}
+.kb-item:hover{border-color:color-mix(in srgb,var(--accent) 34%,var(--line))}
+.kb-item.on{border-color:color-mix(in srgb,var(--accent) 60%,var(--line));background:color-mix(in srgb,var(--accent) 9%,transparent)}
+.kb-item.pending{border-style:dashed}
+.kb-item-name{font-size:12.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.kb-item-meta{font:10px var(--mono);color:var(--fg3)}
+.kb-new{display:flex;gap:6px;padding-top:9px;margin-top:9px;border-top:1px solid var(--line)}
+.kb-detail{padding:14px;overflow:auto;min-height:0}
+.kb-actions{display:flex;gap:6px;margin-bottom:12px;flex-wrap:wrap}
+.kb-empty{padding:22px 8px;text-align:center;font-size:12px;color:var(--fg3)}
+.kb-split{display:grid;grid-template-columns:minmax(0,1fr) 268px;gap:14px;align-items:start}
+.kb-doclist{display:flex;flex-direction:column;gap:5px;max-height:340px;overflow:auto}
+.kb-doc{display:flex;align-items:center;gap:9px;padding:6px 10px;border:1px solid var(--line);border-radius:8px}
+.kb-doc .nm{flex:1;min-width:0;font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.kb-doc .meta{font:10px var(--mono);color:var(--fg3);white-space:nowrap}
+.kb-doc.sel{border-color:color-mix(in srgb,var(--accent) 55%,var(--line));background:color-mix(in srgb,var(--accent) 8%,transparent)}
+.kb-folder{display:flex;align-items:center;gap:7px;padding:5px 9px;border-radius:7px;font-size:12px;color:var(--fg2);cursor:pointer;width:100%;background:none;text-align:left}
+.kb-folder:hover{background:var(--hover)}
+.kb-folder.on{color:var(--fg);background:var(--hover)}
+.kb-jobs{display:flex;flex-direction:column;gap:6px;max-height:300px;overflow:auto}
+.kb-job{border:1px solid var(--line);border-radius:9px;padding:8px 10px;font-size:11.5px}
+.kb-job .jh{display:flex;align-items:center;gap:7px;margin-bottom:3px}
+.kb-job .jh b{font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.kb-job .st{margin-left:auto;font:10px var(--mono);white-space:nowrap}
+.kb-job .st.ok{color:#81c995}.kb-job .st.bad{color:#f28b82}.kb-job .st.busy{color:#e8a33d}
+.kb-job .msg{color:var(--fg2);line-height:1.5}
+.kb-job .err{color:#f28b82;line-height:1.5;margin-top:3px;word-break:break-all}
+.kb-job .ja{display:flex;gap:5px;margin-top:6px}
+.kb-imp{display:flex;flex-direction:column;gap:9px}
+.kb-imp .row{display:flex;gap:6px}
+.kb-imp .row .input{flex:1;min-width:0}
+.kb-importnote{font-size:11px;color:var(--fg3);line-height:1.6}
+.kb-warn{border:1px solid color-mix(in srgb,#f28b82 45%,var(--line));background:color-mix(in srgb,#f28b82 8%,transparent);border-radius:9px;padding:9px 11px;font-size:12px;line-height:1.6;margin-bottom:12px}
+.kb-selectall{display:flex;align-items:center;gap:7px;font-size:11px;color:var(--fg2);margin-bottom:7px}
+/* ---- 文档库双视图：搜索、排序、分页与行内操作 ---- */
+.kb-viewseg{margin-bottom:9px}
+#kbDocPane{position:relative}
+.kb-docbar{display:grid;grid-template-columns:minmax(0,1fr) 104px 132px;gap:6px;margin-bottom:9px}
+.kb-docbar .input{padding:6px 8px;font-size:12px}
+.kb-pager{margin-left:auto;display:inline-flex;gap:5px}
+.kb-doc .kb-docacts{display:inline-flex;gap:5px;flex:none}
+.kb-jobfilter{margin-bottom:7px}
+.kb-joberr{margin-top:4px}
+.kb-joberr summary{cursor:pointer;list-style:none;color:#f28b82;font-size:11px}
+.kb-joberr summary::-webkit-details-marker{display:none}
+.kb-joberr .err{color:#f28b82;line-height:1.5;margin-top:3px;word-break:break-all;font:10.5px/1.6 var(--mono)}
+/* ---- 重复文件处理与文档预览的受控视图 ---- */
+.kb-modal{position:absolute;inset:0;z-index:40;display:grid;place-items:center;padding:18px;background:color-mix(in srgb,var(--bg) 72%,transparent)}
+.kb-modal-card{width:min(620px,100%);max-height:100%;display:flex;flex-direction:column;border:1px solid var(--line);border-radius:13px;background:var(--surface);box-shadow:0 22px 60px #0007}
+.kb-modal-title{padding:12px 15px;border-bottom:1px solid var(--line);font-size:13px;font-weight:600}
+.kb-modal-body{padding:13px 15px;overflow:auto;font-size:12px;color:var(--fg2);line-height:1.65}
+.kb-modal-foot{display:flex;gap:7px;justify-content:flex-end;padding:11px 15px;border-top:1px solid var(--line)}
+.kb-dup-list{display:flex;flex-direction:column;gap:8px;margin-top:10px}
+.kb-dup{display:grid;grid-template-columns:minmax(0,1fr) 116px;gap:6px 10px;align-items:center;padding:8px 10px;border:1px solid var(--line);border-radius:9px}
+.kb-dup-name{font-size:12px;color:var(--fg);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.kb-dup-reason{grid-column:1/2;font-size:10.5px;color:var(--fg3)}
+.kb-dup-choice{padding:4px 6px;font-size:11px}
+.kb-preview-meta{font:10.5px/1.7 var(--mono);color:var(--fg3);margin-bottom:9px;word-break:break-all}
+.kb-preview-text{margin:0;padding:10px 12px;max-height:46vh;overflow:auto;border:1px solid var(--line);border-radius:9px;background:var(--bg);font:11.5px/1.7 var(--mono);color:var(--fg2);white-space:pre-wrap;word-break:break-word}

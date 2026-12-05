@@ -1,7 +1,32 @@
 # AnythingLLM 能力矩阵（1.20.0 → OrbytideUI 原生整合）
 
-状态：01 审计产出，2026-12-05；02 已交付内置引擎与补丁；03 已交付双进程托管与自动初始化（见下方"02/03 交付状态"）。基准：`anything-llm-master` 快照 + `desktop@e3fec7c`。
+状态：01 审计产出，2026-12-05；02 交付内置引擎与补丁；03 交付双进程托管与自动初始化；04 交付类型化客户端与严格 IPC 契约；05 交付原生空间管理；06 交付文档库、采集与任务中心（见下方各阶段"交付状态"）。基准：`anything-llm-master` 快照 + `desktop@e3fec7c`。
 本表是交付追踪的唯一清单：每行必须有"决策 + 阶段"，不允许出现"其他"。
+
+## 06 交付状态（2026-12-05）
+
+文档库、采集与任务中心已落地。真实引擎 E2E（`tools/KnowledgeE2E`）75 项、宿主侧规则探针（`tools/KnowledgeProbe`）118 项、页面契约（`tools/WebProbe[11][12]`）全部通过：
+
+| 项 | 实测结果 | 状态 |
+|---|---|---|
+| 导入本地文件 | `POST /document/upload`，读 `success`/`error`/`documents`；解析失败回 `success=false` + 原因，不再是"HTTP 500" | 已落地 |
+| 导入到文件夹 | `POST /document/upload/:folder`；`addToWorkspaces` 传 slug 数组 | 已落地 |
+| 原始文本 | `POST /document/raw-text`；标题由上游 slug 化（实际行为，界面照实显示） | 已落地 |
+| URL 采集 | `POST /document/upload-link` 客户端与 IPC 就位；**未做真实外网 E2E** | 已接线，未验证 |
+| 文档库列表 | `GET /documents` 整棵树 → 宿主侧筛选/搜索/排序/分页 | 已落地 |
+| 文件夹视图 | `GET /documents?folder=X` 扁平分页（`documents`/`totalCount`/`hasMore`） | 已落地 |
+| 文件夹增删移 | `create-folder`/`remove-folder`/`move-files` | 已落地 |
+| 文档删除 | `DELETE /system/remove-documents`；同时清掉宿主指纹，避免"已删还被判重复" | 已落地 |
+| 文档固定/监视/缓存 | 徽标展示 `pinned`/`watched`/`cached`；`update-pin` 按文档路径操作 | 已落地 |
+| 重复导入 | 宿主 SHA-256 + 名称/大小指纹；逐文件 跳过/保留副本/重新嵌入 | 已落地 |
+| 空间成员视图 | `GET /workspace/:slug` → `documents`；显示所属空间数与"移出空间" | 已落地 |
+| 宿主侧预览 | 读 `custom-documents/*.json` 的 `pageContent`，拒绝路径穿越，超 12 万字符截断并标注 | 已落地 |
+| 打开原文件 | 只在用户按键后 `Process.Start(UseShellExecute)`；无原文件时不给按钮 | 已落地 |
+| 任务中心 | 状态机含 `Queued/Running/Interrupted/Cancelled/Failed/Completed`，可筛选、可展开错误、可重试、可取消 | 已落地 |
+| 并发上限 | `ConcurrencyGate`（真实信号量，非注释） | 已落地 |
+| 解析即嵌入 | 未接：06 只做"解析 + 入空间（可仅嵌入）"，批量进度留 07 | 07 |
+| 嵌入进度轮询 | 未接：`embed-progress` 是轮询不是推送 | 07 |
+| 大库规模 | 每次拉整棵树在内存筛选；未测 1000+ 文档 | 未验证 |
 
 ## 05 交付状态（2026-12-05）
 
@@ -100,24 +125,24 @@
 
 | 能力 | 上游证据 | 现状 | 决策 | 阶段 |
 |---|---|---|---|---|
-| 上传本地文件 | `POST /api/v1/document/upload` | 有（只传 `addToWorkspaces`，不解析响应） | 适配：HTTP 200 仍可能 `success=false`，按字段判成败 | 06 |
-| 上传到指定文件夹 | `POST /api/v1/document/upload/:folderName` | 无 | 直接 | 06 |
-| URL 采集 | `POST /api/v1/document/upload-link` + collector `/process-link` | 无 | 适配：异步，需轮询 `document-processing-status` | 06 |
-| 原始文本 | `POST /api/v1/document/raw-text` | 无 | 直接 | 06 |
+| 上传本地文件 | `POST /api/v1/document/upload` | 已落地（06）：读 `success`/`error`/`documents`，解析失败回 `success=false` + 原因 | 适配：HTTP 200 仍可能 `success=false`，按字段判成败 | 06 |
+| 上传到指定文件夹 | `POST /api/v1/document/upload/:folderName` | 已落地（06） | 直接 | 06 |
+| URL 采集 | `POST /api/v1/document/upload-link` + collector `/process-link` | 已接线（06），**未做真实外网 E2E** | 适配：异步，需轮询 `document-processing-status` | 06 |
+| 原始文本 | `POST /api/v1/document/raw-text` | 已落地（06）；标题被上游 slug 化 | 直接 | 06 |
 | 数据连接器（GitHub/GitLab/Obsidian/网站抓取） | 1.20 无独立 REST；社区 Hub 仅分发脚本（`communityHubDownloadsEnabled.js`） | 无 | 暂缺：先做 URL/文件夹两类，连接器留到 12 评估 | 06/12 |
-| 文档列表与分页 | `GET /api/v1/documents`（`?folder=`、`?page=`） | 无 | 适配：游标式分页 | 06 |
-| 按文件夹列出 | `GET /api/v1/documents/folder/:folderName` | 无 | 直接 | 06 |
-| 文件夹创建/删除/移动 | `POST /api/v1/document/create-folder`、`DELETE /remove-folder`、`POST /move-files` | 无 | 直接 | 06 |
-| 文档删除 | `DELETE /api/v1/system/remove-documents`（docpaths 数组）；内部 `/api/system/remove-document(s)` | 无 | 适配：先删向量再删文件，需确认返回 | 06 |
-| 文档固定 | 工作区文档 `pinned`（`workspaces.js` 更新逻辑） | 无 | 直接 | 06 |
-| 解析文件管理 | `GET /workspace/:slug/parsed-files`、`POST /parse`、`/move-parsed-files`、`DELETE /delete-parsed-files` | 无 | 适配 | 06 |
+| 文档列表与分页 | `GET /api/v1/documents`（`?folder=`、`?page=`） | 已落地（06）：整棵树取回，宿主侧筛选/搜索/排序/分页 | 适配：游标式分页 | 06 |
+| 按文件夹列出 | `GET /api/v1/documents/folder/:folderName` | 已落地（06）：`?folder=` 扁平分页 | 直接 | 06 |
+| 文件夹创建/删除/移动 | `POST /api/v1/document/create-folder`、`DELETE /remove-folder`、`POST /move-files` | 已落地（06） | 直接 | 06 |
+| 文档删除 | `DELETE /api/v1/system/remove-documents`（docpaths 数组）；内部 `/api/system/remove-document(s)` | 已落地（06），并同步清除宿主指纹 | 适配：先删向量再删文件，需确认返回 | 06 |
+| 文档固定 | 工作区文档 `pinned`（`workspaces.js` 更新逻辑） | 已落地（06）：徽标 + `update-pin` | 直接 | 06 |
+| 解析文件管理 | `GET /workspace/:slug/parsed-files`、`POST /parse`、`/move-parsed-files`、`DELETE /delete-parsed-files` | 未接（06 未使用；与文档库视图重叠，留到 07 按需） | 适配 | 06/07 |
 | 嵌入到工作区 | `POST /api/v1/workspace/:slug/update-embeddings` | 无 | 直接（这是唯一真正入库的调用） | 07 |
 | 解析即嵌入 | `POST /workspace/:slug/upload-and-embed` | 无 | 直接 | 07 |
 | 移除并反嵌入 | `DELETE /workspace/:slug/remove-and-unembed` | 无 | 直接 | 07 |
 | 重置向量库 | `DELETE /workspace/:slug/reset-vector-db` | 无 | 直接 + 危险确认 | 07 |
 | 嵌入进度/队列 | `GET /workspace/:slug/embed-progress`、`DELETE /embed-queue` | 无 | 适配：进度是轮询不是推送 | 07 |
-| 接受的文件类型 | `GET /api/v1/document/accepted-file-types` | 无 | 直接（文件选择器过滤） | 06 |
-| 元数据 schema | `GET /api/v1/document/metadata-schema` | 无 | 直接（可延后） | 06 |
+| 接受的文件类型 | `GET /api/v1/document/accepted-file-types` | 已落地（06）：扩展名白名单由此推导，不硬编码 | 直接（文件选择器过滤） | 06 |
+| 元数据 schema | `GET /api/v1/document/metadata-schema` | 已接线（06），界面暂未用 | 直接（可延后） | 06 |
 
 ## C. 嵌入与向量
 
@@ -127,7 +152,7 @@
 | 向量库选择 | 10 个 provider（`base.js` 不算），默认 lancedb | 无 | 直接：桌面只暴露 lancedb + 可选 pgvector | 07 |
 | 分块参数 | `TextSplitter`（chunk size/overlap） | 无 | 适配：写入 env 后需重启 | 07 |
 | 向量计数校验 | `GET /api/v1/system/vector-count` | 无 | 直接（每次嵌入后断言增长） | 07 |
-| 单工作区检索 | `POST /api/v1/workspace/:slug/vector-search` | 有（类型化 `VectorSearchResult`/`CitationSource[]`，topN 参数化） | 适配：返回 `Citation[]`（04 完成 DTO，08 接线到聊天引用） | 04/08 |
+| 单工作区检索 | `POST /api/v1/workspace/:slug/vector-search` | 已落地（06）：按真实 `results[].metadata` 映射；P-009 后无云 Key 也能检索 | 适配：返回 `Citation[]`（04 完成 DTO，08 接线到聊天引用） | 04/06/08 |
 | 跨工作区检索 | `POST /api/workspace/search` | 无 | 适配（内部端点，需 session 或改公共路径） | 08 |
 | 文档重排（rerank） | 仅 `aibitat/utils/toolReranker.js`（工具选择，非文档） | 无 | 暂缺：不自建；靠相似度阈值 + topN 控制 | 08 |
 | 相似度阈值 | 工作区设置 `similarityThreshold` | 无 | 直接 | 08 |

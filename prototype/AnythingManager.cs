@@ -23,6 +23,12 @@ internal sealed class AnythingManager : IDisposable
     /// <summary>The engine's own directory inside the user data root (never the install dir).</summary>
     public string RuntimeDir => engine.RuntimeDir;
 
+    /// <summary>
+    /// Where the engine keeps the parsed documents. The host reads this folder directly to
+    /// show a preview, instead of asking the page to render the Anything document page.
+    /// </summary>
+    public string DocumentsDir => engine.DocumentsDir;
+
     /// <summary>Ready when the server answered ping (degraded still counts as usable).</summary>
     public bool IsReady => engine.Status.State is AnythingState.Ready or AnythingState.Degraded;
 

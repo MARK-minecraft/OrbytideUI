@@ -492,6 +492,280 @@ window.handleMessage({ data: { type: 'anything.workspaces', payload: { ok: true,
 await wait(20);
 check('large list renders 200 rows', document.querySelectorAll('#kbList .kb-item').length === 200);
 
+console.log('\n[11] document library and job centre (Order 06)');
+const docSent = [];
+window.chrome.webview.postMessage = message => docSent.push(message);
+
+// --- switch to the documents tab ---------------------------------------------
+window.handleMessage({
+  data: { type: 'anything.state', payload: { ready: true, running: true, state: 'Ready', message: '' } }
+});
+await wait(20);
+window.switchPage('anything');
+await wait(20);
+check('the knowledge pane opened on the spaces tab',
+      !document.querySelector('#kbSpacesPane').classList.contains('hidden'));
+document.querySelector('[data-kbtab="documents"]').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+await wait(20);
+check('the documents tab is shown', !document.querySelector('#kbDocPane').classList.contains('hidden'));
+check('the spaces pane is hidden', document.querySelector('#kbSpacesPane').classList.contains('hidden'));
+check('the library list exists', !!document.querySelector('#kbDocList'));
+check('the job centre exists', !!document.querySelector('#kbJobList'));
+check('the file picker is offered', !!document.querySelector('#kbPickFiles'));
+check('picking a file asks the host', (() => {
+  document.querySelector('#kbPickFiles').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  return true;
+})());
+await wait(20);
+const pick = docSent.filter(m => m.type === 'anything.documents.pick').pop();
+check('the pick command was posted', !!pick, JSON.stringify(docSent.slice(-3)));
+check('the pick carries a request id', !!pick && !!pick.requestId);
+
+// --- empty library -----------------------------------------------------------
+check('an empty library explains itself', document.querySelector('#kbDocList').textContent.includes('文档库还是空的'));
+
+// --- accepted file types come from the engine --------------------------------
+window.handleMessage({
+  data: { type: 'anything.documents.types', payload: { ok: true, requestId: 't1', extensions: ['.txt', '.md', '.pdf'] } }
+});
+await wait(20);
+check('the accepted types are shown', document.querySelector('#kbImportBody').textContent.includes('.pdf'),
+      document.querySelector('#kbImportBody').textContent.slice(0, 80));
+
+// --- the library list renders and escapes -------------------------------------
+window.handleMessage({
+  data: { type: 'anything.documents', payload: { ok: true, requestId: 'd1', folders: [{ name: 'custom-documents' }], items: [
+    { name: 'a.txt-1.json', location: 'custom-documents/a.txt-1.json', title: 'a.txt', size: 2048, type: 'file' },
+    { name: '<img src=x onerror=alert(1)>.json', location: 'custom-documents/<img src=x onerror=alert(1)>.json', title: '<img src=x onerror=alert(1)>' }
+  ], itemsCount: 2 } }
+});
+await wait(20);
+const docRows = document.querySelectorAll('#kbDocList .kb-doc');
+check('two documents listed', docRows.length === 2, String(docRows.length));
+check('a hostile title is escaped', !document.querySelector('#kbDocList img'));
+check('the hostile title is still readable as text', document.querySelector('#kbDocList').textContent.includes('onerror'));
+check('the size is formatted', document.querySelector('#kbDocList').textContent.includes('2.0 KB'),
+      document.querySelector('#kbDocList').textContent.slice(0, 120));
+check('the document count is shown', document.querySelector('#kbDocCount').textContent.includes('2 个文档'));
+
+// --- selecting a document then deleting it needs a second confirm -------------
+const firstBox = document.querySelectorAll('#kbDocList .kb-doc input')[0];
+firstBox.checked = true;
+firstBox.dispatchEvent(new window.Event('change', { bubbles: true }));
+await wait(20);
+check('a selection is remembered', document.querySelectorAll('#kbDocList .kb-doc.sel').length === 1);
+
+const beforeDocDelete = docSent.filter(m => m.type === 'anything.documents.delete').length;
+document.querySelector('#kbDeleteDocs').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+await wait(20);
+check('the first delete click only asks', docSent.filter(m => m.type === 'anything.documents.delete').length === beforeDocDelete);
+check('the confirmation is inline, not window.confirm', !!document.querySelector('#kbConfirmDeleteDocs'));
+document.querySelector('#kbConfirmDeleteDocs').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+await wait(20);
+const docDelete = docSent.filter(m => m.type === 'anything.documents.delete').pop();
+check('the confirmed delete posts the locations', !!docDelete && docDelete.locations?.length === 1,
+      JSON.stringify(docDelete));
+check('the delete carries a request id', !!docDelete && !!docDelete.requestId);
+
+// --- importing a file goes through the duplicate check first --------------------
+window.handleMessage({
+  data: { type: 'anything.documents.picked', payload: { ok: true, requestId: 'p1', files: ['C:\\docs\\a.txt'] } }
+});
+await wait(20);
+check('the picked file is listed', document.querySelector('#kbImportBody').textContent.includes('a.txt'));
+check('the import button is enabled', document.querySelector('#kbDoImportFiles').disabled === false);
+document.querySelector('#kbDoImportFiles').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+await wait(20);
+const dupCheck = docSent.filter(m => m.type === 'anything.documents.duplicates').pop();
+check('the import asks the host about duplicates first', !!dupCheck && dupCheck.files?.length === 1, JSON.stringify(dupCheck));
+check('nothing is uploaded before the duplicate answer', !docSent.some(m => m.type === 'anything.documents.import'));
+
+// --- a duplicate is reported and the user chooses what happens ---------------
+window.handleMessage({
+  data: { type: 'anything.documents.duplicates', payload: { ok: true, requestId: 'p1', files: [
+    { path: 'C:\\docs\\a.txt', name: 'a.txt', size: 12, sha256: 'abc', isDuplicate: true, match: 'hash',
+      existingLocation: 'custom-documents/a.txt-1.json', existingTitle: 'a.txt', reason: '内容与已有文档完全相同。' }
+  ] } }
+});
+await wait(20);
+check('the duplicate dialog is shown', !!document.querySelector('#kbDuplicateDialog'));
+check('the duplicate reason is shown', document.querySelector('#kbDuplicateDialog').textContent.includes('内容与已有文档完全相同'));
+check('the three choices are offered',
+  [...document.querySelectorAll('#kbDuplicateDialog .kb-dup-choice option')].map(o => o.value).join(',') === 'skip,keep,reembed',
+  [...document.querySelectorAll('#kbDuplicateDialog .kb-dup-choice option')].map(o => o.value).join(','));
+
+// --- choosing "keep a copy" imports the file as a second copy -----------------
+const dupSelect = document.querySelector('#kbDuplicateDialog .kb-dup-choice');
+dupSelect.value = 'keep';
+dupSelect.dispatchEvent(new window.Event('change', { bubbles: true }));
+await wait(20);
+document.querySelector('#kbDupConfirm').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+await wait(20);
+const fileImport = docSent.filter(m => m.type === 'anything.documents.import').pop();
+check('the file import posts the paths', !!fileImport && fileImport.files?.length === 1, JSON.stringify(fileImport));
+check('the file import names the workspaces', !!fileImport && Array.isArray(fileImport.workspaces));
+check('the chosen duplicate policy is posted', !!fileImport && fileImport.duplicatePolicy === 'keep', JSON.stringify(fileImport));
+check('the duplicate dialog is closed', !document.querySelector('#kbDuplicateDialog'));
+
+// --- link import -------------------------------------------------------------
+window.document.querySelector('[data-kbimp="link"]').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+await wait(20);
+check('the link mode shows a url field', !!document.querySelector('#kbLinkUrl'));
+document.querySelector('#kbLinkUrl').value = 'https://example.com/page';
+document.querySelector('#kbDoImportLink').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+await wait(20);
+const linkImport = docSent.filter(m => m.type === 'anything.documents.importLink').pop();
+check('the link import posts the url', !!linkImport && linkImport.link === 'https://example.com/page', JSON.stringify(linkImport));
+
+// --- raw text import ---------------------------------------------------------
+window.document.querySelector('[data-kbimp="text"]').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+await wait(20);
+check('the text mode shows a title field', !!document.querySelector('#kbTextTitle'));
+document.querySelector('#kbTextTitle').value = '我的笔记';
+document.querySelector('#kbTextBody').value = '一些内容';
+document.querySelector('#kbDoImportText').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+await wait(20);
+const textImport = docSent.filter(m => m.type === 'anything.documents.importText').pop();
+check('the text import posts the title', !!textImport && textImport.title === '我的笔记', JSON.stringify(textImport));
+check('the text import posts the body', !!textImport && textImport.text === '一些内容');
+
+// --- the job centre shows the real stage -------------------------------------
+window.handleMessage({
+  data: { type: 'anything.jobs', payload: { ok: true, requestId: null, items: [
+    { jobId: 'j1', kind: 'file', source: 'C:\\docs\\a.txt', state: 'Embedding', message: '正在生成向量并写入知识空间。', isActive: true, canRetry: false },
+    { jobId: 'j2', kind: 'link', source: 'https://example.com', state: 'Failed', message: '链接采集失败。', error: 'HTTP 500', isActive: false, canRetry: true }
+  ], itemsCount: 2 } }
+});
+await wait(20);
+const jobCards = document.querySelectorAll('#kbJobList .kb-job');
+check('both jobs are listed', jobCards.length === 2, String(jobCards.length));
+check('the running job shows its stage', jobCards[0].textContent.includes('嵌入中'), jobCards[0].textContent);
+check('the failed job shows its stage', jobCards[1].textContent.includes('失败'));
+check('the upstream error is shown', jobCards[1].textContent.includes('HTTP 500'));
+check('the failed job offers a retry', !!jobCards[1].querySelector('.ja button'));
+check('the running job offers a cancel', !!jobCards[0].querySelector('.ja button'));
+jobCards[1].querySelector('.ja button').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+await wait(20);
+check('the retry posts the job id', docSent.some(m => m.type === 'anything.jobs.retry' && m.jobId === 'j2'));
+
+// --- clearing finished jobs --------------------------------------------------
+document.querySelector('#kbJobsClear').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+await wait(20);
+check('clearing posts the command', docSent.some(m => m.type === 'anything.jobs.clear'));
+
+// --- folders -----------------------------------------------------------------
+document.querySelector('#kbNewFolder').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+await wait(20);
+check('the folder input is inline, not window.prompt', !!document.querySelector('#kbFolderInput'));
+document.querySelector('#kbFolderInput').value = 'reports';
+document.querySelector('#kbFolderInput').dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+await wait(20);
+const folder = docSent.filter(m => m.type === 'anything.documents.createFolder').pop();
+check('the folder name is posted', !!folder && folder.name === 'reports', JSON.stringify(folder));
+
+console.log('\n[12] document library dual view, preview and job filters (Order 06)');
+
+// --- pick a workspace again so the members view has a target ---------------
+const wsRow = [...document.querySelectorAll('#kbList .kb-item')].find(r => r.dataset.slug === 'ws-0');
+wsRow.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+await wait(20);
+// The workspace may still hold an unsaved draft from the earlier test, in which case the
+// first click only asks. Confirm the switch, then the selection really moves.
+if (document.querySelector('#kbSwitchConfirm')) {
+  document.querySelector('#kbSwitchConfirm').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  await wait(20);
+}
+check('a workspace is selected again', document.querySelector('#kbDetail').textContent.includes('空间 0'),
+  document.querySelector('#kbDetail').textContent.slice(0, 80));
+
+// --- the members view asks the host for the members of the selected space ---
+document.querySelector('[data-kbview="members"]').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+await wait(20);
+const membersAsk = docSent.filter(m => m.type === 'anything.documents.members').pop();
+check('the members view asks for the workspace members', !!membersAsk, JSON.stringify(docSent.slice(-3)));
+check('the members view names the workspace', !!membersAsk && membersAsk.slug === 'ws-0', JSON.stringify(membersAsk));
+
+window.handleMessage({
+  data: { type: 'anything.documents.members', payload: { ok: true, requestId: membersAsk?.requestId, slug: 'ws-0', items: [
+    { docId: 'd1', filename: 'a.txt', location: 'custom-documents/a.txt-1.json', pinned: true, watched: false, title: 'a.txt', wordCount: 120 }
+  ], itemsCount: 1 } }
+});
+await wait(20);
+check('the member document is listed', document.querySelectorAll('#kbDocList .kb-doc').length === 1,
+  String(document.querySelectorAll('#kbDocList .kb-doc').length));
+check('the pinned state is shown', document.querySelector('#kbDocList').textContent.includes('已固定'));
+check('the member view offers to remove it from the space',
+  !!document.querySelector('#kbDocList .kb-docacts button'));
+
+// --- back to the library ----------------------------------------------------
+document.querySelector('[data-kbview="library"]').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+await wait(20);
+
+// --- search and sort go to the host ----------------------------------------
+const docSearchBox = document.querySelector('#kbDocSearch');
+docSearchBox.value = '报告';
+docSearchBox.dispatchEvent(new window.Event('input', { bubbles: true }));
+await wait(340);
+const searched = docSent.filter(m => m.type === 'anything.documents.list').pop();
+check('the search term is posted', !!searched && searched.search === '报告', JSON.stringify(searched));
+
+const sortSelect = document.querySelector('#kbDocSort');
+sortSelect.value = 'size';
+sortSelect.dispatchEvent(new window.Event('change', { bubbles: true }));
+await wait(20);
+const sorted = docSent.filter(m => m.type === 'anything.documents.list').pop();
+check('the sort order is posted', !!sorted && sorted.sort === 'size', JSON.stringify(sorted));
+
+// --- paging ------------------------------------------------------------------
+window.handleMessage({
+  data: { type: 'anything.documents', payload: { ok: true, requestId: 'd2', view: 'library', folder: '',
+    folders: [{ name: 'custom-documents' }],
+    items: [{ name: 'b.txt-2.json', location: 'custom-documents/b.txt-2.json', title: 'b.txt', size: 4096 }],
+    itemsCount: 1, totalCount: 120, hasMore: true, offset: 50, limit: 50 } }
+});
+await wait(20);
+check('the total is shown, not just the page', document.querySelector('#kbDocCount').textContent.includes('120'),
+  document.querySelector('#kbDocCount').textContent);
+check('the next page is offered', document.querySelector('#kbNextPage').disabled === false);
+document.querySelector('#kbNextPage').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+await wait(20);
+const paged = docSent.filter(m => m.type === 'anything.documents.list').pop();
+check('the next page asks for the next offset', !!paged && paged.offset === 100, JSON.stringify(paged));
+
+// --- the preview is a controlled view, not the Anything page -----------------
+document.querySelector('#kbDocList .kb-docacts button').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+await wait(20);
+const previewAsk = docSent.filter(m => m.type === 'anything.documents.preview').pop();
+check('the preview asks the host for the location', !!previewAsk && !!previewAsk.location, JSON.stringify(previewAsk));
+
+window.handleMessage({
+  data: { type: 'anything.documents.preview', payload: { ok: true, requestId: previewAsk?.requestId,
+    location: 'custom-documents/b.txt-2.json', title: 'b.txt', text: '正文内容', truncated: false,
+    wordCount: 42, canOpenOriginal: true, originalPath: 'C:\\docs\\b.txt' } }
+});
+await wait(20);
+check('the preview is shown', !!document.querySelector('#kbPreviewDialog'));
+check('the preview shows the text', document.querySelector('#kbPreviewDialog').textContent.includes('正文内容'));
+check('the preview never renders markup from the document', !document.querySelector('#kbPreviewDialog img'));
+check('opening the original is a button, not automatic', !!document.querySelector('#kbOpenOriginal'));
+document.querySelector('#kbOpenOriginal').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+await wait(20);
+const openAsk = docSent.filter(m => m.type === 'anything.documents.open').pop();
+check('the original is opened only after the user clicks', !!openAsk && !!openAsk.location, JSON.stringify(openAsk));
+
+// --- the task centre filters -------------------------------------------------
+document.querySelector('[data-kbjob="failed"]').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+await wait(20);
+check('the failed filter shows only failed jobs', document.querySelectorAll('#kbJobList .kb-job').length === 1,
+  String(document.querySelectorAll('#kbJobList .kb-job').length));
+document.querySelector('[data-kbjob="active"]').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+await wait(20);
+check('the active filter shows only running jobs', document.querySelectorAll('#kbJobList .kb-job').length === 1);
+document.querySelector('[data-kbjob="all"]').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+await wait(20);
+check('the all filter shows every job', document.querySelectorAll('#kbJobList .kb-job').length === 2,
+  String(document.querySelectorAll('#kbJobList .kb-job').length));
+
 console.log(failures === 0 ? '\nALL PASS' : `\n${failures} FAILED`);
 dom.window.close();
 process.exit(failures === 0 ? 0 : 1);

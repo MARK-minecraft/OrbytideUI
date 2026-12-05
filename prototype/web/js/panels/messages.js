@@ -32,8 +32,16 @@ const PANEL_EVENTS = new Set([
   'anything.workspaces',
   'anything.workspace',
   'anything.workspace.deleted',
+  'anything.documents',
+  'anything.documents.imported',
+  'anything.documents.deleted',
+  'anything.documents.picked',
+  'anything.documents.types',
+  'anything.documents.members',
+  'anything.documents.duplicates',
+  'anything.documents.preview',
+  'anything.jobs',
   'anything.search',
-  'anything.uploaded',
 ]);
 
 function isPanelEvent(type) { return PANEL_EVENTS.has(type); }
@@ -275,7 +283,14 @@ function handlePanelEvent(type, payload) {
     case 'anything.workspace.deleted':
       if (payload.ok) {
         state.kbWorkspaces = state.kbWorkspaces.filter(w => w.slug !== payload.slug);
-        if (state.kbSelected === payload.slug) state.kbSelected = null;
+        if (state.kbSelected === payload.slug) {
+          state.kbSelected = null;
+          // The draft belonged to the workspace that is gone: forgetting it here keeps a
+          // stale "unsaved changes" state from blocking the next selection.
+          state.kbDraft = null;
+          state.kbDirty = false;
+          state.kbBusy = false;
+        }
         state.kbDeleteTarget = null;
         renderKbList();
         renderKbDetail();
@@ -289,10 +304,96 @@ function handlePanelEvent(type, payload) {
       if (payload.requestId && state.kbSearchSeq && payload.requestId !== state.kbSearchSeq) break;
       if (payload.ok) kbOutput(payload.items || []); else showToast(payload.error?.message || '检索失败');
       break;
-    case 'anything.uploaded':
-      showToast(payload.message || '上传完成');
-      if (payload.documents && payload.documents.length) kbOutput(payload.documents);
+    case 'anything.documents':
+      if (payload.ok) {
+        state.kbDocs = payload.items || [];
+        state.kbFolders = payload.folders || [];
+        state.kbDocTotal = payload.totalCount ?? state.kbDocs.length;
+        state.kbDocHasMore = !!payload.hasMore;
+        if (typeof payload.offset === 'number') state.kbDocOffset = payload.offset;
+        // 列表刷新后，已删除的文档不再存在于选择集合中。
+        const alive = new Set(state.kbDocs.map(doc => doc.location));
+        state.kbDocSelected = state.kbDocSelected.filter(location => alive.has(location));
+        renderDocList();
+      } else showToast(payload.error?.message || '读取文档库失败');
       break;
+    case 'anything.documents.members':
+      if (payload.ok) {
+        state.kbMembers = payload.items || [];
+        // 迟到响应保护：只有当前选中空间的成员才算数。
+        if (payload.slug && state.kbSelected && payload.slug !== state.kbSelected) break;
+        renderDocList();
+      } else showToast(payload.error?.message || '读取空间成员失败');
+      break;
+    case 'anything.documents.duplicates':
+      if (payload.ok) {
+        state.kbDuplicates = payload.files || [];
+        state.kbDuplicateChoices = {};
+        const hasDuplicate = state.kbDuplicates.some(item => item.isDuplicate);
+        if (hasDuplicate) {
+          renderDuplicateDialog();
+        } else {
+          // 没有重复：直接导入，宿主会再检查一次。
+          post('anything.documents.import', {
+            files: state.kbDuplicates.map(item => item.path),
+            workspaces: state.kbSelected ? [state.kbSelected] : [],
+            folder: state.kbDocFolder || '',
+            metadata: {},
+            duplicatePolicy: 'keep',
+            requestId: newRequestId()
+          });
+          state.kbPickedFiles = [];
+          renderImportBody();
+        }
+      } else showToast(payload.error?.message || '检查重复文件失败');
+      break;
+    case 'anything.documents.preview':
+      if (payload.ok) {
+        state.kbPreview = payload;
+        renderPreview();
+      } else {
+        state.kbPreview = null;
+        showToast(payload.error?.message || '无法预览该文档');
+      }
+      break;
+    case 'anything.documents.types':
+      if (payload.ok) {
+        state.kbDocExtensions = payload.extensions || [];
+        renderImportBody();
+      } else showToast(payload.error?.message || '读取支持的格式失败');
+      break;
+    case 'anything.documents.picked':
+      if (payload.ok) {
+        state.kbPickedFiles = payload.files || [];
+        renderImportBody();
+        if (!state.kbPickedFiles.length) showToast('未选择文件');
+      } else showToast(payload.error?.message || '选择文件失败');
+      break;
+    case 'anything.documents.imported':
+      if (payload.ok) {
+        const count = Number(payload.importedCount || 0);
+        showToast(count > 0
+          ? `已加入导入队列（${count} 项），可在任务中心查看进度。`
+          : '没有新建导入任务。');
+        if (payload.error?.message) showToast(payload.error.message);
+        // 导入完成或失败后，文档库可能变了：重新读一次。
+        kbRefreshDocuments();
+      } else showToast(payload.error?.message || '导入失败');
+      break;
+    case 'anything.documents.deleted':
+      if (payload.ok) {
+        showToast(`已删除 ${(payload.locations || []).length} 个文档。`);
+      } else showToast(payload.error?.message || '删除失败');
+      break;
+    case 'anything.jobs': {
+      const previous = new Set((state.kbJobs || []).filter(job => job.state === 'Completed').map(job => job.jobId));
+      state.kbJobs = payload.items || [];
+      renderJobList();
+      // 有任务刚完成时文档库已经变了，重新读一次，避免列表停留在旧状态。
+      const nowDone = (state.kbJobs || []).filter(job => job.state === 'Completed').map(job => job.jobId);
+      if (nowDone.some(id => !previous.has(id))) kbRefreshDocuments();
+      break;
+    }
     default:
 return false;
   }

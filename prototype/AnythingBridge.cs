@@ -265,59 +265,6 @@ public sealed partial class MainWindow
         }
     }
 
-    private async Task AnythingUploadAsync(JsonElement message)
-    {
-        var requestId = GetString(message, "requestId");
-        var path = GetString(message, "path");
-        var workspaceName = GetString(message, "workspace");
-        if (!File.Exists(path))
-        {
-            Post("anything.uploaded", new
-            {
-                ok = false,
-                requestId,
-                message = "文件不存在",
-                documents = new List<object>(),
-                error = "file-not-found"
-            });
-            return;
-        }
-        try
-        {
-            var result = await anything.Client.UploadAsync(path, workspaceName, CancellationToken.None);
-            Post("anything.uploaded", new
-            {
-                ok = result.Success,
-                requestId,
-                message = result.Success ? (result.Message ?? "已加入知识库") : (result.Message ?? "上传失败"),
-                documents = (result.Documents ?? []).Select(DocumentPayload).ToList(),
-                error = result.Success ? (string?)null : "upstream-success=false"
-            });
-        }
-        catch (AnythingApiException exception)
-        {
-            Post("anything.uploaded", new
-            {
-                ok = false,
-                requestId,
-                message = exception.Message,
-                documents = new List<object>(),
-                error = exception.ToError()
-            });
-        }
-        catch (Exception exception)
-        {
-            Post("anything.uploaded", new
-            {
-                ok = false,
-                requestId,
-                message = exception.Message,
-                documents = new List<object>(),
-                error = new { status = 0, endpoint = "document/upload", message = exception.Message }
-            });
-        }
-    }
-
     // ---- typed payload projections (no raw JSON, no secrets) ----------------
 
     private static object WorkspacePayload(AnythingDtos.Workspace w) => new
@@ -353,14 +300,4 @@ public sealed partial class MainWindow
         tokenCountEstimate = s.TokenCountEstimate
     };
 
-    private static object DocumentPayload(AnythingDtos.DocumentItem d) => new
-    {
-        id = d.Id,
-        name = d.Name,
-        docPath = d.DocPath,
-        folder = d.Folder,
-        tokenCountEstimate = d.TokenCountEstimate,
-        pinned = d.Pinned,
-        uploadedAt = d.UploadedAt
-    };
 }
