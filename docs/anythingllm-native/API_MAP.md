@@ -219,11 +219,13 @@ GET  /accepts                 支持的类型探测
 
 ## 6. OrbytideUI 当前已封装（3 条）
 
+> 注：03 起 `AnythingManager` 是 `AnythingEngine` 的薄门面；下列方法已收编进 `AnythingEngine`，仍返回原始 JSON 字符串，04 阶段才 DTO 化。
+
 | 方法 | 路径 | 封装处 | 问题 |
 |---|---|---|---|
-| GET | `/workspaces` | `AnythingManager.ListWorkspacesAsync` | 原始 JSON 直接送前端 |
-| POST | `/workspace/:slug/vector-search` | `AnythingManager.VectorSearchAsync` | topN 写死 4，无引用映射 |
-| POST | `/document/upload` | `AnythingManager.UploadAsync` | 不读 `success`，不触发嵌入 |
+| GET | `/workspaces` | `AnythingEngine.ListWorkspacesAsync` | 原始 JSON 直接送前端 |
+| POST | `/workspace/:slug/vector-search` | `AnythingEngine.VectorSearchAsync` | topN 写死 4，无引用映射 |
+| POST | `/document/upload` | `AnythingEngine.UploadAsync` | 不读 `success`，不触发嵌入 |
 
 ## 7. 补丁清单（上游文件改动登记）
 
@@ -231,7 +233,8 @@ GET  /accepts                 支持的类型探测
 |---|---|---|---|---|
 | P-001 | `server/utils/boot/index.js`、`collector/index.js` | 上游未绑定 host，需 `127.0.0.1` | 上游支持 host 配置 | 02（已应用） |
 | P-002 | `server/index.js` | `NODE_ENV=production` 托管 `public` 并回退 `MetaGenerator`，headless 需跳过 | 上游提供 headless 开关 | 02（已应用） |
-| P-003 | `server/endpoints/agentFlows.js` | `POST /agent-flows/:uuid/run` 被注释，若 12 阶段需要手动运行 | 上游恢复该路由 | 12（未实施） |
+| P-003 | `server/utils/helpers/updateENV.js` | `dumpENV()` 在 `NODE_ENV=production` 时把明文 `SIG_KEY`/`SIG_SALT` 写进安装目录 `.env`；改为设 `STORAGE_DIR` 时写 `<STORAGE_DIR>/runtime.env` | 上游支持数据目录隔离 | 03（已应用，补丁文件 `0005-no-env-in-install-dir.patch`） |
 | P-004 | `collector/package.json`、`collector/yarn.lock` | `#main` Git 依赖每次安装都执行 `git ls-remote`；改为同一提交的不可变 codeload tarball + SHA-1/SHA-512 | 上游改用不可变 tarball 或发布同源码 npm 包 | 02（已应用） |
+| P-005 | `server/endpoints/agentFlows.js` | `POST /agent-flows/:uuid/run` 被注释，若 12 阶段需要手动运行 | 上游恢复该路由 | 12（未实施） |
 
 补丁以 `services/anythingllm/patches/*.patch` 形式存放；`refresh.ps1 -Reference <path> -ApplyPatches` 重新复制后按文件名顺序应用，`UPSTREAM.json` 记录当前源码树 SHA-256。

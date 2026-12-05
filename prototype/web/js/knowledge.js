@@ -1,25 +1,27 @@
 'use strict';
 /* ---------- AnythingLLM 知识库 ---------- */
-state.anything = { ready: false, running: false, port: 0, url: '', uiUrl: '', hasKey: false };
+state.anything = {
+  ready: false, running: false, port: 0, url: '', hasKey: false,
+  state: 'Unavailable', message: '', serverHealthy: false, collectorHealthy: false
+};
 function renderAnything() {
   const pane = $('#paneAnything');
   if (!pane) return;
   const a = state.anything;
-  const status = a.running ? `运行中 · ${esc(a.uiUrl || a.url)}` : a.ready ? '依赖就绪，未启动' : '尚未安装依赖';
-  const keyLabel = a.hasKey ? '已加密保存' : '未设置';
+  const stateName = a.state || (a.running ? 'Running' : 'Unavailable');
+  const status = a.message || (a.running ? '运行中' : a.ready ? '依赖就绪，未启动' : '尚未安装');
+  const engineNote = a.serverHealthy === false && a.running
+    ? '文档处理（collector）不可用，检索仍可用'
+    : '由 OrbytideUI 自动拉起并管理密钥，退出时一起关闭';
   pane.innerHTML = `
     <div class="sect-title"><b>AnythingLLM 知识库</b><span>本地文档检索</span></div>
     <div class="ws-hero">
-      <div class="ws-status"><b>${status}</b><span>${a.running ? `端口 ${a.port}` : '由 OrbytideUI 自动拉起，退出时一起关闭'}</span></div>
+      <div class="ws-status"><b>${esc(status)}</b><span>${esc(stateName)} · ${esc(engineNote)}</span></div>
       <div style="display:flex;gap:6px;flex-wrap:wrap">
         <button class="btn tiny solid" data-kb="start">${a.running ? '刷新状态' : '启动服务'}</button>
-        <button class="btn tiny solid" data-kb="open" ${a.running ? '' : 'disabled title="先启动服务"'}>↗ 打开 AnythingLLM</button>
+        <button class="btn tiny" data-kb="stop" ${a.running ? '' : 'disabled title="未在运行"'}>停止</button>
         <button class="btn tiny" data-kb="workspaces">列出工作区</button>
       </div>
-    </div>
-    <div class="field" style="margin-top:12px"><label>API Key（AES 加密保存，不会明文落盘）</label>
-      <div style="display:flex;gap:6px"><input class="input" id="kbKey" type="password" placeholder="${a.hasKey ? '已保存，留空不改' : '粘贴 AnythingLLM API Key'}"><button class="btn tiny" data-kb="key">保存</button></div>
-      <div class="hintline">当前：${keyLabel}</div>
     </div>
     <div class="sect-title" style="margin-top:16px"><b>上传文档到知识库</b><span>支持 PDF / Word / Excel / 文本</span></div>
     <div class="field"><label>目标工作区 slug</label><input class="input" id="kbWorkspace" placeholder="例如：my-workspace"></div>
@@ -41,13 +43,7 @@ function kbAction(action) {
   const val = id => $(id)?.value?.trim() || '';
   switch (action) {
     case 'start': post('anything.start'); break;
-    case 'open': post('anything.open', { url: state.anything?.uiUrl || '' }); break;
-    case 'key': {
-      const key = val('#kbKey');
-      if (!key) { showToast('请输入 API Key'); return; }
-      post('anything.key', { key });
-      break;
-    }
+    case 'stop': post('anything.stop'); break;
     case 'workspaces': post('anything.workspaces'); break;
     case 'pick': $('#kbFile')?.click(); break;
     case 'upload': {

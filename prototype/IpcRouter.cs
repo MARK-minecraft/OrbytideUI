@@ -170,8 +170,8 @@ public sealed partial class MainWindow
                 case "anything.start":
                     await StartAnythingAsync();
                     break;
-                case "anything.open":
-                    OpenAnythingUi(GetString(message, "url"));
+                case "anything.stop":
+                    StopAnythingAsync();
                     break;
                 case "anything.key":
                     anything.SetApiKey(GetString(message, "key"));

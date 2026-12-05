@@ -1,7 +1,24 @@
 # AnythingLLM 能力矩阵（1.20.0 → OrbytideUI 原生整合）
 
-状态：01 审计产出，2026-12-05；02 已交付内置引擎与补丁（见下方"02 交付状态"）。基准：`anything-llm-master` 快照 + `desktop@e3fec7c`。
+状态：01 审计产出，2026-12-05；02 已交付内置引擎与补丁；03 已交付双进程托管与自动初始化（见下方"02/03 交付状态"）。基准：`anything-llm-master` 快照 + `desktop@e3fec7c`。
 本表是交付追踪的唯一清单：每行必须有"决策 + 阶段"，不允许出现"其他"。
+
+## 03 交付状态（2026-12-05）
+
+`AnythingEngine` 状态机 + 双进程托管已落地并实测（`tools/AnythingRuntimeProbe` 42 PASS + `tools/smoke-headless.ps1` 7 PASS）：
+
+| 项 | 实测结果 | 宿主侧状态 |
+|---|---|---|
+| server + collector 双进程 | 均被 `ProcessJob` 托管，探针 E2E 达 `Ready`（server+collector 均健康） | 已接线（`AnythingEngine.TryStartChildren`） |
+| 服务绑定（P-001） | 只监听 `127.0.0.1` | 已接线：`SERVER_HOST`/`COLLECTOR_HOST=127.0.0.1` |
+| 静态前端托管（P-002） | `HEADLESS=true` 下 `GET /` 404 | 已接线：引擎设 `HEADLESS=true` |
+| Swagger UI | `DISABLE_SWAGGER_DOCS=true` 下 404 | 已接线 |
+| 数据库初始化 | `seed-bootstrap.mjs` migrate deploy + seed 成功 | 已接线：`EnsureInitialisedAsync` 自动跑，幂等 |
+| API Key 自动生成 | `uuid-apikey` 建 Key，AES-GCM + DPAPI 保护，不落明文 | 已接线：`SetApiKey`/`LoadKey` |
+| 安装目录干净 | `server/storage` 为 junction、`server/.env` 不存在（P-003 兜底） | 已接线：`RedirectStorageIntoDataRoot` |
+| 遥测默认关 | `DISABLE_TELEMETRY=true` | 已接线（未抓包验证） |
+
+结论：运行时不再暴露 0.0.0.0、不再托管空首页、不再要求用户手工粘 Key；首次需要知识能力时自动 Ready。
 
 ## 02 交付状态（2026-12-05）
 
@@ -132,10 +149,10 @@
 
 | 能力 | 上游证据 | 现状 | 决策 | 阶段 |
 |---|---|---|---|---|
-| 首次初始化 | `GET/POST /api/onboarding`、`GET /api/setup-complete` | 无（依赖手装） | 适配：宿主代跑，用户看不到 | 03 |
-| API Key 自助生成 | `/api/system/api-keys` 3 条 | 有（用户手工粘贴） | 改为宿主生成并加密保存 | 03/09 |
+| 首次初始化 | `GET/POST /api/onboarding`、`GET /api/setup-complete` | 有（`AnythingEngine.EnsureInitialisedAsync` 自动代跑） | 适配：宿主代跑，用户看不到 | 完成 @03 |
+| API Key 自助生成 | `/api/system/api-keys` 3 条 | 有（`seed-bootstrap.mjs` 建 Key，AES-GCM+DPAPI 保护） | 改为宿主生成并加密保存 | 完成 @03 |
 | 环境配置写入 | `POST /api/system/update-env`、`GET /env-dump` | 无 | 适配：仅宿主调用，白名单字段 | 09 |
-| 系统设置读取 | `GET /api/v1/system` | 无 | 直接（健康/版本/向量库） | 03 |
+| 系统设置读取 | `GET /api/v1/system` | 有（`ServerBaseUrl` 健康检查用） | 直接（健康/版本/向量库） | 完成 @03 |
 | 事件日志 | `/api/system/event-logs` | 无 | 直接（排查用，默认关） | 17 |
 | 指标 | `GET /api/utils/metrics` | 无 | 直接 | 18 |
 | 多用户/角色/邀请 | `admin.js`、`invite.js`、`multiUserProtected.js` | 无 | 不适用（单用户） | — |
@@ -145,10 +162,10 @@
 | 浏览器扩展 | `/api/browser-extension/*` 17 条 | 无 | 不适用 | — |
 | Web Push | `/api/web-push/*` 2 条 | 无 | 不适用 | — |
 | 主题色板 | `GET /api/system/theme-palettes` | 无 | 不适用（自有设计系统） | — |
-| 服务绑定 | `app.listen(port)` 未指定 host（`utils/boot/index.js:68`） | 监听 0.0.0.0（补丁 P-001 已内置并实测只绑环回，宿主未接线） | 风险：03 必须设 `SERVER_HOST`/`COLLECTOR_HOST=127.0.0.1` | 03 |
-| 遥测 | `setupTelemetry()`（`boot/index.js:72`） | 未知（未设 `DISABLE_TELEMETRY`；冒烟已设但未抓包验证） | 风险：默认关闭并验证 | 17 |
-| 静态前端托管 | `NODE_ENV!=="development"` 时托管 `server/public` 并回退 `MetaGenerator` | 会返回无资源 index（补丁 P-002 已内置并实测 `GET /` 404，宿主未接线） | 风险：headless 模式跳过 + 永不导航 | 03 |
-| 调试路由 | `NODE_ENV=development` 打开 `/api/v/:command` | 未启用 | 风险：生产永不开 development | 03 |
+| 服务绑定 | `app.listen(port)` 未指定 host（`utils/boot/index.js:68`） | 只监听 `127.0.0.1`（P-001 已接线，`SERVER_HOST`/`COLLECTOR_HOST=127.0.0.1`） | 已修复：只绑环回 | 完成 @03 |
+| 遥测 | `setupTelemetry()`（`boot/index.js:72`） | 已设 `DISABLE_TELEMETRY=true`（未抓包验证） | 风险：默认关闭并验证 | 完成 @03（抓包留 17） |
+| 静态前端托管 | `NODE_ENV!=="development"` 时托管 `server/public` 并回退 `MetaGenerator` | `HEADLESS=true` 下 `GET /` 404（P-002 已接线） | 风险：headless 模式跳过 + 永不导航 | 完成 @03 |
+| 调试路由 | `NODE_ENV=development` 打开 `/api/v/:command` | 未启用（引擎固定 `NODE_ENV=production`） | 风险：生产永不开 development | 完成 @03 |
 
 ## 追踪规则
 

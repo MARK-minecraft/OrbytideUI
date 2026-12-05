@@ -1742,7 +1742,14 @@ function dumpENV() {
     .map(([key, value]) => `${key}='${sanitizeValue(value)}'`)
     .join("\n");
 
-  const envPath = path.join(__dirname, "../../.env");
+  // orbytide patch P-003: upstream writes .env beside the server source (../../.env), which
+  // drops plaintext SIG_KEY/SIG_SALT into the install directory of a desktop app. Redirect the
+  // dump into the user data root (STORAGE_DIR) so the install dir stays clean; fall back to the
+  // upstream location only when STORAGE_DIR is unset (plain/docker upstream runs).
+  const envPath =
+    process.env.STORAGE_DIR
+      ? path.join(process.env.STORAGE_DIR, "runtime.env")
+      : path.join(__dirname, "../../.env");
   fs.writeFileSync(envPath, envResult, { encoding: "utf8", flag: "w" });
   return true;
 }

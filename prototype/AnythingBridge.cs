@@ -1,51 +1,48 @@
-using System.Diagnostics;
 using System.Text.Json;
 
 namespace NativeAssistantPrototype;
 
 /// <summary>
 /// The AnythingLLM knowledge base running beside the chat: lifecycle, proxying and uploads.
+/// The host owns the engine and its key; the page only sees a status snapshot, never a URL to
+/// the upstream web UI or any credential.
 /// </summary>
 public sealed partial class MainWindow
 {
-    private void SendAnythingState() => Post("anything.state", new
+    private void SendAnythingState()
     {
-        ready = anything.IsReady,
-        running = anything.IsRunning,
-        port = anything.Port,
-        url = anything.IsRunning ? anything.BaseUrl : string.Empty,
-        uiUrl = anything.IsRunning ? $"http://127.0.0.1:{anything.Port}/" : string.Empty,
-        hasKey = anything.HasApiKey
-    });
-
-    /// <summary>
-    /// AnythingLLM ships its own web UI. Rather than re-implementing workspace and document
-    /// management, the panel hands off to it in the default browser.
-    /// </summary>
-    private void OpenAnythingUi(string requestedUrl)
-    {
-        if (!anything.IsRunning)
+        var status = anything.Status;
+        Post("anything.state", new
         {
-            Post("anything.notice", new { message = "知识库服务还没启动，先点“启动服务”。", ok = false });
-            return;
-        }
-        var url = $"http://127.0.0.1:{anything.Port}/";
-        try
-        {
-            Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
-            Post("anything.notice", new { message = $"已在浏览器打开 {url}", ok = true });
-        }
-        catch (Exception exception)
-        {
-            PrototypeLog.Write($"Opening AnythingLLM failed: {exception.Message}");
-            Post("anything.notice", new { message = $"打开失败：{exception.Message}", ok = false });
-        }
+            // New state-machine fields.
+            state = status.StateName,
+            message = status.Message,
+            serverPort = status.ServerPort,
+            collectorPort = status.CollectorPort,
+            serverHealthy = status.ServerHealthy,
+            collectorHealthy = status.CollectorHealthy,
+            attempts = status.Attempts,
+            logDirectory = status.LogDirectory,
+            // Legacy compatibility fields the current panel still reads.
+            ready = anything.IsReady,
+            running = anything.IsRunning,
+            port = anything.Port,
+            url = anything.IsRunning ? anything.BaseUrl : string.Empty,
+            hasKey = anything.HasApiKey
+        });
     }
 
     private async Task StartAnythingAsync()
     {
         var result = await anything.StartAsync(CancellationToken.None);
         Post("anything.notice", new { message = result.message, ok = result.ok });
+        SendAnythingState();
+    }
+
+    private void StopAnythingAsync()
+    {
+        anything.Stop();
+        Post("anything.notice", new { message = "知识引擎已停止", ok = true });
         SendAnythingState();
     }
 

@@ -50,7 +50,7 @@ public static class IpcContract
         new("agent.tool", IpcDirection.ToWeb, "args", "name", "ok", "output", "requestId"),
         new("anything.notice", IpcDirection.ToWeb, "message", "ok"),
         new("anything.search", IpcDirection.ToWeb, "json"),
-        new("anything.state", IpcDirection.ToWeb, "hasKey", "port", "ready", "running", "uiUrl", "url"),
+        new("anything.state", IpcDirection.ToWeb, "attempts", "collectorHealthy", "collectorPort", "hasKey", "logDirectory", "message", "port", "ready", "running", "serverHealthy", "serverPort", "state", "url"),
         new("anything.uploaded", IpcDirection.ToWeb, "json", "message", "ok"),
         new("anything.workspaces", IpcDirection.ToWeb, "json"),
         new("app.error", IpcDirection.ToWeb, "message", "path"),
@@ -111,10 +111,10 @@ public static class IpcContract
 
         // ---------------------------------------------------------------- web → host
         new("anything.key", IpcDirection.ToHost, "key"),
-        new("anything.open", IpcDirection.ToHost, "url"),
         new("anything.search", IpcDirection.ToHost, "workspace", "query"),
         new("anything.start", IpcDirection.ToHost),
         new("anything.state", IpcDirection.ToHost),
+        new("anything.stop", IpcDirection.ToHost),
         new("anything.upload", IpcDirection.ToHost, "workspace", "path"),
         new("anything.workspaces", IpcDirection.ToHost),
         new("app.openLicenses", IpcDirection.ToHost),

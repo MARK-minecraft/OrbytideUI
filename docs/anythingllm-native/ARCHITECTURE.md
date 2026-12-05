@@ -1,7 +1,7 @@
 # OrbytideUI x AnythingLLM 原生整合架构
 
-状态：01 现状审计产出（2026-12-05）
-事实基准：`desktop` 仓库 `47c29be` + 本地 3 个未推送提交；AnythingLLM `1.20.0` 源码快照。
+状态：01 现状审计产出（2026-12-05），03 双进程托管已交付（见 §1.3 与 §6）
+事实基准：`desktop` 仓库 `2b6cefd`；AnythingLLM `1.20.0` 源码快照。
 本文只描述已核实的结构与决策，不含未实现功能的宣传性描述。
 
 ---
@@ -53,6 +53,36 @@
 ### 1.2 结论
 
 当前状态不是"整合"，是"并置"：AnythingLLM 是一个可选的、需要用户自己去浏览器里操作的外部服务，OrbytideUI 只在旁边放了三个只读/上传按钮。知识库与聊天、会话、模型、权限之间没有任何数据流。
+
+> 注：§1 描述的是 01 审计时的 as-is。03 已把 `AnythingManager` 重写为 `AnythingEngine` 的门面，双进程托管、自动初始化、密钥保护、junction 重定向已落地（见 §6）。§1 保留作历史对照。
+
+---
+
+## 1.3 03 交付后的运行时数据流（to-be 的落地部分）
+
+```
+┌──────────────────────────── WPF 进程 (OrbytideUI.exe) ────────────────────────────┐
+│  WebView2 页面（自有导航/面板，禁止 iframe 与外部浏览器）                            │
+│      │ IPC (Contracts.cs 真源 → IpcGen → ipc.generated.js)                        │
+│      ▼                                                                            │
+│  AnythingEngine.cs（权威运行时，AnythingManager 是其薄门面）                        │
+│   ├─ 状态机: Unavailable→Initializing→Migrating→Starting→Ready/Degraded→Stopping  │
+│   ├─ EnsureInitialisedAsync: junction 重定向 → seed-bootstrap.mjs（迁移+建 Key）    │
+│   ├─ TryStartChildren: collector 先启 → server，双进程进 ProcessJob(kill-on-close) │
+│   ├─ 密钥: JWT_SECRET/SIG_KEY/SIG_SALT DPAPI 保护；API Key AES-GCM + DPAPI          │
+│   └─ 健康: /api/ping + collector /accepts，分别记录 server/collector 健康          │
+│      │  (loopback only, 随机高位端口, 密钥仅经子进程环境/受控 stdout)               │
+├──────┼────────────────────────────────────────────────────────────────────────────┤
+│      ▼                                                                            │
+│  node server/index.js    ← 127.0.0.1, HEADLESS=true, NODE_ENV=production          │
+│  node collector/index.js ← 127.0.0.1, 仅 server 调用                              │
+│      ├─ SQLite(Prisma) 经 server/storage → <dataRoot>/knowledge/storage (junction) │
+│      ├─ LanceDB / documents/ / models/ 全部落在 <dataRoot>/knowledge/              │
+│      └─ dumpENV → <STORAGE_DIR>/runtime.env（P-003，不再写安装目录 .env）           │
+└───────────────────────────────────────────────────────────────────────────────────┘
+```
+
+数据根（`<dataRoot>`）下：`knowledge/{runtime,storage,documents,vector-cache,collector/hotdir,models}` + `logs/`。安装目录 `services/anythingllm/server/` 保持干净：`storage` 是 junction、无 `.env`、无日志、无 hotdir。
 
 ---
 
@@ -113,9 +143,9 @@
 - 后果：检索与生成分离，引用可精确归因；代价是多一次 HTTP 往返。
 
 ### ADR-0003 端口与生命周期
-- 决策：server 与 collector 均由宿主随机取空闲端口（高位 30000-39999 优先），显式 `SERVER_PORT` / `COLLECTOR_PORT` 注入；进程放入 kill-on-close Job Object（复用 `ChildProcesses`）。
-- 健康判定：`GET /api/ping` 200 且 `GET /api/v1/system` 返回 `vectorDB` 非空，才算 ready；仅 200 不算。
-- 崩溃处理：连续 3 次启动失败进入"降级模式"，知识库入口置灰并展示原因，聊天不受影响。
+- 决策：server 与 collector 均由宿主随机取空闲端口（`TcpListener` 探测 loopback 空闲口），显式 `SERVER_PORT` / `COLLECTOR_PORT` 注入；进程放入 kill-on-close Job Object（复用 `ChildProcesses`）。
+- 健康判定：server `GET /api/ping` 200 且 collector `GET /accepts` 200；两者独立记录（`ServerHealthy` / `CollectorHealthy`）。collector 失败时向量查询可在 Degraded 状态继续，上传明确失败。**（03 实测修正：`GET /api/v1/system` 需要鉴权且未在无工作区时返回 vectorDB，改用 ping/accepts 双探针。）**
+- 崩溃处理：连续 3 次启动失败进入"降级模式"（`Failed`），知识库入口置灰并展示原因，聊天不受影响。
 
 ### ADR-0004 服务绑定与遥测
 - 决策：必须在 03 阶段给启动器加 host 绑定补丁（`app.listen(port, "127.0.0.1")`），上游当前是 `app.listen(port)`（`server/utils/boot/index.js:68`）。
@@ -130,13 +160,15 @@
 ### ADR-0006 上游补丁策略
 - 允许的补丁类型：初始化顺序、host 绑定、headless 跳过静态托管、collector 必需字段。
 - 形式：`patches/*.patch` + `services/anythingllm/refresh.ps1`，可重复应用、可检测漂移（`git apply --reverse --check` + `UPSTREAM.json` 的源码树 SHA-256）。
-- 02 已落地的补丁：P-001（环回绑定）、P-002（headless 跳过静态托管）、P-004（`epub2` 锁定不可变源码包）。P-003（Flows 手动运行）留到 12。
+- 02 已落地的补丁：P-001（环回绑定）、P-002（headless 跳过静态托管）、P-004（`epub2` 锁定不可变源码包）。P-003 原计划（Flows 手动运行）留到 12。
+- 03 已落地：**P-003（no-env-in-install-dir）**——`updateENV.js` 的 `dumpENV()` 在设 `STORAGE_DIR` 时改写到 `<STORAGE_DIR>/runtime.env`，不再把明文 `SIG_KEY`/`SIG_SALT` 写进安装目录 `.env`（补丁文件 `patches/0005-no-env-in-install-dir.patch`）。
 - 禁止：改业务逻辑、改检索算法、改数据库 schema。
 - 每处补丁必须在 `API_MAP.md` 的"补丁清单"登记：文件、原因、上游 issue、移除条件。
 
 ### ADR-0007 数据目录与迁移
 - 决策：`<dataRoot>/anything/{storage,documents,lancedb,models,env,anything-key.json,logs}`；`server/storage` 通过 `STORAGE_DIR` 等价配置重定向（若上游仅支持相对路径，则用目录联接 junction，见 03 阶段实测）。
-- **02 实测修正**：`STORAGE_DIR` 只影响运行时的文档/向量/模型路径，**不影响 Prisma 数据库**——`server/prisma/schema.prisma` 把 `url` 硬编码为 `file:../storage/anythingllm.db`，`prisma migrate deploy` 始终写 `server/storage/`。因此 03 必须二选一：接受"server 目录可写"，或把 schema 的 `url` 改成读 env（后者属于补丁，须登记）。
+- **02 实测修正**：`STORAGE_DIR` 只影响运行时的文档/向量/模型路径，**不影响 Prisma 数据库**——`server/prisma/schema.prisma` 把 `url` 硬编码为 `file:../storage/anythingllm.db`，`prisma migrate deploy` 始终写 `server/storage/`。
+- **03 落地**：改为 **目录 junction** 方案——`server/storage` → `<dataRoot>/knowledge/storage`（`mklink /J`，无需管理员权限、子进程透明、相对路径不变）。曾尝试改 schema `url` 为 `env("DATABASE_URL")`，但 Prisma 5.3.1 CLI 在 Windows 绝对 `file:` URL 下报 "unable to open database file"，相对路径才能工作，故放弃 schema 补丁、采用 junction。安装目录 `server/storage` 因此永远是 junction（或不存在），不是真实目录。
 - 迁移：16 阶段提供"从旧 AnythingLLM 安装导入"，只读旧 `storage/`，复制后校验 `vector-count` 与文档数一致才切换。
 - 备份：导出 `anything/` + `sessions/` + `chat-settings.json`，不含密钥明文。
 
@@ -155,15 +187,16 @@
 ├─ chat-settings.json       模型连接、UI 设置
 ├─ permissions.json         工具审批
 ├─ profiles.json, vault.json, proxy.json
-├─ anything-key.json        AnythingLLM API Key（AES-GCM，数据密钥 DPAPI/档案密钥）
-└─ anything\                （02 阶段新增）
-   ├─ env                  SERVER_PORT/COLLECTOR_PORT/JWT_SECRET/SIG_*/DISABLE_TELEMETRY
-   ├─ storage\             anythingllm.db、documents\、lancedb\、models\
-   ├─ logs\                server.log、collector.log（滚动 7 天）
-   └─ state.json           pid、端口、启动时间、上次健康结果
+└─ knowledge\               （03 落地，AnythingEngine 的数据根）
+   ├─ runtime\             anything-key.json（API Key AES-GCM）、secret-*.bin（JWT/SIG DPAPI）
+   ├─ storage\             anythingllm.db（经 server/storage junction 指向）、documents\、lancedb\、models\
+   ├─ vector-cache\        LanceDB 向量缓存
+   ├─ collector\hotdir\    采集器热目录
+   ├─ models\              嵌入模型缓存
+   └─ logs\                anything-server.log、anything-collector.log
 ```
 
-`DataRoot.Resolve()` 已有 Preferred / Portable / Fallback 三级选择与只写探测，`anything\` 直接挂在解析结果下，不新增第二套根目录逻辑。
+`DataRoot.Resolve()` 已有 Preferred / Portable / Fallback 三级选择与只写探测，`knowledge\` 直接挂在解析结果下，不新增第二套根目录逻辑。安装目录 `services/anythingllm/server/` 保持干净（`storage` 为 junction、无 `.env`/日志/hotdir）。
 
 ---
 
@@ -192,7 +225,7 @@
 | 阶段 | 依赖 | 类型 | 门禁 |
 |---|---|---|---|
 | 02 内置源码与可复现构建 | 01 | S | 离线 `npm ci --omit=dev` 成功、哈希锁定 |
-| 03 双进程托管与自动初始化 | 02 | S | server+collector 同时 ready，绑定 127.0.0.1，kill 后无残留 |
+| 03 双进程托管与自动初始化 | 02 | S | ✅ server+collector 同时 ready，绑定 127.0.0.1，kill 后无残留（`2b6cefd` → 本阶段） |
 | 04 类型化客户端与 IPC | 03 | S | 契约生成一致、无页面直连 |
 | 05 原生知识空间 | 04 | S | 工作区 CRUD 全走 UI，无浏览器 |
 | 06 文档库与采集任务 | 05 | S | 上传 200 但 success=false 被正确识别 |

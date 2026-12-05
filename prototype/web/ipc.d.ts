@@ -70,10 +70,10 @@ export type HostEvent =
 /** Every command the page may post to the host. */
 export type HostCommand =
   | "anything.key"
-  | "anything.open"
   | "anything.search"
   | "anything.start"
   | "anything.state"
+  | "anything.stop"
   | "anything.upload"
   | "anything.workspaces"
   | "app.openLicenses"
@@ -144,7 +144,7 @@ export interface HostPayloads {
   "agent.tool": { args?: unknown; name?: unknown; ok?: unknown; output?: unknown; requestId?: unknown; };
   "anything.notice": { message?: unknown; ok?: unknown; };
   "anything.search": { json?: unknown; };
-  "anything.state": { hasKey?: unknown; port?: unknown; ready?: unknown; running?: unknown; uiUrl?: unknown; url?: unknown; };
+  "anything.state": { attempts?: unknown; collectorHealthy?: unknown; collectorPort?: unknown; hasKey?: unknown; logDirectory?: unknown; message?: unknown; port?: unknown; ready?: unknown; running?: unknown; serverHealthy?: unknown; serverPort?: unknown; state?: unknown; url?: unknown; };
   "anything.uploaded": { json?: unknown; message?: unknown; ok?: unknown; };
   "anything.workspaces": { json?: unknown; };
   "app.error": { message?: unknown; path?: unknown; };
@@ -207,10 +207,10 @@ export interface HostPayloads {
 /** Payload keys per command, excluding `type` itself. */
 export interface CommandPayloads {
   "anything.key": { key?: unknown; };
-  "anything.open": { url?: unknown; };
   "anything.search": { workspace?: unknown; query?: unknown; };
   "anything.start": Record<string, unknown>;
   "anything.state": Record<string, unknown>;
+  "anything.stop": Record<string, unknown>;
   "anything.upload": { workspace?: unknown; path?: unknown; };
   "anything.workspaces": Record<string, unknown>;
   "app.openLicenses": Record<string, unknown>;

@@ -174,3 +174,80 @@ tools/run-tests.ps1
 4. 环境变量清单已确定：`SERVER_PORT`、`COLLECTOR_PORT`、`SERVER_HOST=127.0.0.1`、`COLLECTOR_HOST=127.0.0.1`、`HEADLESS=true`、`DISABLE_TELEMETRY=true`、`DISABLE_SWAGGER_DOCS=true`、`NODE_ENV=production`。
 5. 启动子进程时必须清理继承来的代理环境变量（大小写重复会让 .NET 抛异常），这一点宿主侧同样适用。
 6. `node.exe` 未内置：宿主目前按 `services\anythingllm\node.exe` 查找，缺失时回退系统 PATH。是否随包分发 node 由 20 阶段（离线安装）决定。
+
+---
+
+## 03 server + collector 双进程托管、自动初始化与安全健康状态
+
+日期：2026-12-05
+基线提交：`2b6cefd`（02 内置引擎）
+
+### 改动
+
+| 文件 | 类型 | 内容 |
+|---|---|---|
+| `prototype/AnythingRuntime.cs` | 新增 | `AnythingState` 枚举（Unavailable/Initializing/Migrating/Starting/Ready/Degraded/Failed/Stopping）、`AnythingStatus` 记录、`BootstrapResult`；`ToPayload()` 刻意不含 `apiKey`/`uiUrl` |
+| `prototype/AnythingEngine.cs` | 新增（~920 行） | 权威运行时：状态机、双进程托管、密钥引导、junction 重定向、健康检查、脱敏、受控关闭 |
+| `prototype/AnythingManager.cs` | 重写 | 收薄为 `AnythingEngine` 的门面；`SetApiKey` 变 no-op（不再"手工 Key 才可用"） |
+| `prototype/AnythingBridge.cs` | 重写 | 发新状态机字段 + 兼容字段；`StopAnythingAsync`；移除 `OpenAnythingUi`/`uiUrl` |
+| `prototype/Ipc/Contracts.cs` | 修改 | `anything.state` 字段扩展（attempts/collectorHealthy/collectorPort/hasKey/logDirectory/message/port/ready/running/serverHealthy/serverPort/state/url）；删 `anything.open`、加 `anything.stop` |
+| `prototype/IpcRouter.cs` | 修改 | `anything.open` → `anything.stop`；`anything.key` 保留（no-op） |
+| `prototype/web/js/knowledge.js` | 修改 | 删手工 API Key 输入与"打开 AnythingLLM"按钮；加状态机字段 + Stop 按钮 |
+| `services/anythingllm/server/prisma/seed-bootstrap.mjs` | 新增 | 一次性引导：migrate deploy + seed + 经 `models/apiKeys.js` 创建/恢复 "OrbytideUI internal" API Key，Key 作为最后一行 stdout JSON 输出 |
+| `services/anythingllm/server/utils/helpers/updateENV.js` | 修改（补丁 P-003） | `dumpENV()` 在设 `STORAGE_DIR` 时改写到 `<STORAGE_DIR>/runtime.env`，避免把明文 `SIG_KEY`/`SIG_SALT` 写进安装目录 |
+| `services/anythingllm/patches/0005-no-env-in-install-dir.patch` | 新增 | P-003 的补丁文件，供 `refresh.ps1` 重灌时复现 |
+| `tools/AnythingRuntimeProbe/` | 新增 | 探针：目录树/状态、密钥保护与 DPAPI 回环、脱敏、状态载荷形状、双 Dispose、真实 E2E（Ready/Degraded、server+collector 健康、安装目录无 storage/.env、受控停止） |
+| `tools/run-tests.ps1` | 修改 | 测试矩阵加入 `AnythingRuntimeProbe` |
+
+### 真实命令与结果
+
+```
+dotnet build prototype/NativeAssistantPrototype.csproj -c Release
+  0 个警告 0 个错误
+
+tools/AnythingRuntimeProbe（dotnet run）
+  [1] 目录树与初始状态      11 PASS（初始 Unavailable、6 个数据目录、日志在数据根、不在安装树）
+  [2] API Key 保护与明文禁止  6 PASS（无 Key 前为空、高熵、hex、DPAPI 回环一致、key store 为空）
+  [3] 日志脱敏              3 PASS（Bearer/ apiKey 脱敏、普通行保留）
+  [4] 状态形状与载荷字段      11 PASS（含 hasKey/attempts/collectorHealthy 等；无 apiKey/uiUrl）
+  [5] Dispose 幂等          1 PASS
+  [6] 真实引擎启动           10 PASS
+       engine reaches Ready or Degraded（state=Ready）
+       server healthy / collector healthy
+       a key was generated and protected
+       install server/storage is a junction (or absent)
+       install server/.env is absent
+       engine stops cleanly
+  合计 42 PASS，0 FAIL
+
+tools/run-tests.ps1
+  IpcGen 0/0 | IpcProbe 28 | AgentTools 65 | SessionProbe 48
+  LogProbe 22 | ProxyProbe 4 | WebProbe 88 | AnythingRuntimeProbe 42
+  297 checks passed in 28s
+```
+
+### 本阶段解决的实际问题
+
+1. **collector 未启动**：`AnythingEngine.TryStartChildren` 先启 collector 再启 server，两者都进 `ProcessJob`（kill-on-close），stdout/stderr 异步排空到独立日志，不阻塞管道。
+2. **首次自动初始化**：`EnsureInitialisedAsync` → `RedirectStorageIntoDataRoot` → `RunBootstrapAsync`（`seed-bootstrap.mjs` 迁移 + seed + 建 Key），Key 从受控 stdout 最后一行的 `{"apiKey":"…"}` 解析，经 AES-GCM + DPAPI（或档案密钥）保护，不落明文、不进日志、不上 IPC。
+3. **Prisma 硬编码落库路径**：不改 schema（避免 P-005 的绝对 `file:` URL 在 Windows CLI 下失败），改用 `server/storage` → 用户数据根 的目录 junction（`mklink /J`），子进程透明、相对路径不变。
+4. **junction 二次启动竞态**：`IsJunctionTo` 原先用 `ResolveLinkTarget(returnFinalTarget: false)`，返回的 `FullName` 会把 `Global\` reparse 目标拼到当前目录上，永远不匹配，导致每次启动都试图重建 junction 而失败。改为 `returnFinalTarget: true` 后 idempotency 成立（连续三次运行无 mklink 报错）。另加 `RemoveJunction`（`DirectoryInfo.Delete`）处理悬空 junction（目标被删时 `Directory.Exists` 返回 false，`Directory.Delete(path,false)` 抛 FileNotFound）。
+5. **安装目录被写 `.env`**：上游 `dumpENV()`（`updateENV.js:1745`）在 `NODE_ENV=production` 时无条件写 `server/../.env`，内含明文 `SIG_KEY`/`SIG_SALT`。补丁 P-003 改写到 `<STORAGE_DIR>/runtime.env`。引擎自身始终注入 SIG_KEY/SIG_SALT/JWT_SECRET，故上游不会 self-assign 再 dump；该路径仍被 P-003 兜底。
+6. **`EnsureSecret` 回读 bug**：旧实现第二次读回 DPAPI 密文字节并 `Encoding.UTF8.GetString`，把密文当明文密钥交给子进程，破坏二次启动的 JWT/SIG 握手。改为 `ProtectedData.Unprotect` 解回明文 hex，探针加回环断言。
+7. **探针真实 E2E 在沙箱内曾触发 `ncrypto::CSPRNG` 断言**：逐项隔离（NODE_OPTIONS 移除、Job 对象、框架变体、并发启动、直连 node）后确认是 WorkBuddy 沙箱的熵源特例而非引擎逻辑；清理环境后引擎路径已能稳定 Ready。真实双进程健康另有 `tools/smoke-headless.ps1`（干净环境）证明。
+
+### 未验证项（不得视为通过）
+
+- 未验证 `ANYTHING_API_KEY_BOOTSTRAP` 环境变量被上游真正消费（当前 Key 经 `seed-bootstrap.mjs` 直接写库，该变量是备用通道，尚未端到端确认）。
+- 未验证 `collector /accepts` 之外的文档处理成功链路（上传→采集→嵌入，06/07 阶段才接线）。
+- 未验证崩溃场景（app 强杀、二次启动、旧 PID 文件）的回收；Job 对象 kill-on-close 机制已实现但未做进程级崩溃注入测试。
+- 未验证端口被抢占竞态（`FindFreePort` 后再被抢）；当前用 `TcpListener` 探测后立即释放，存在理论竞态。
+- 未做 GUI 人工验证（knowledge 面板新状态机字段、Stop 按钮）。
+- 未验证遥测是否真不出站（已设 `DISABLE_TELEMETRY=true`，未抓包）。
+- `agent-prompts/` 仍未跟踪，本提交未纳入。
+
+### 下一阶段（04）注意事项
+
+1. `anything.open`/`uiUrl` 已在 IPC 契约删除；前端仍可能在别处引用旧字段，04 做类型化客户端时统一清理。
+2. `AnythingEngine` 的 `ListWorkspacesAsync`/`VectorSearchAsync`/`UploadAsync` 是内部辅助，04 要收编为带 DTO 的正式客户端（当前仍返回原始 JSON 字符串）。
+3. `ANYTHING_API_KEY_BOOTSTRAP` 备用通道需要 04/09 确认上游消费点，否则删掉以免误导。
