@@ -22,6 +22,17 @@ public sealed partial class MainWindow
         "If a search returns nothing, change the pattern or directory instead of repeating it.";
 
     /// <summary>
+    /// A failure that happens before <c>chat.started</c> has no bubble to be written into, so
+    /// the page can only show a toast that disappears. Every early return therefore goes through
+    /// here: one line in the log plus one event the page can turn into a durable message.
+    /// </summary>
+    private void FailChat(string requestId, string message)
+    {
+        PrototypeLog.Write($"chat.send rejected {requestId}: {message}");
+        Send("chat.error", new { requestId, message });
+    }
+
+    /// <summary>
     /// One automatic retry of an answer that came back empty. Refused when the first attempt
     /// already ran a tool successfully: retrying would repeat the side effect.
     /// </summary>
@@ -236,7 +247,7 @@ public sealed partial class MainWindow
 
         if (!regenerating && generationCancellation is not null)
         {
-            Send("chat.error", new { requestId, message = "已有回复正在生成。" });
+            FailChat(requestId, "已有回复正在生成。");
             return;
         }
 
@@ -246,6 +257,17 @@ public sealed partial class MainWindow
         {
             activeMode = mode;
             await SendChatCoreAsync(text, requestId, attachmentIds, mode, regenerating, rag, ragWorkspace);
+        }
+        catch (OperationCanceledException)
+        {
+            // 取消是正常结束，不是失败：页面已经收到 chat.cancelled。
+        }
+        catch (Exception exception)
+        {
+            // 工作区读写、会话落盘这些步骤都发生在 chat.started 之前。以前这里抛出后
+            // 只会进日志，界面上什么也不发生——看起来就是「点了发送没反应」。
+            PrototypeLog.Write($"chat.send threw before chat.started: {exception}");
+            FailChat(requestId, exception.Message);
         }
         finally
         {
@@ -273,13 +295,13 @@ public sealed partial class MainWindow
                     ?? connection.Models.FirstOrDefault();
         if (model is null)
         {
-            Send("chat.error", new { requestId, message = "当前服务下没有可用模型，请到设置中添加。" });
+            FailChat(requestId, "当前服务下没有可用模型，请到设置中添加。");
             return;
         }
 
         if (!connection.IsLocal && string.IsNullOrWhiteSpace(connection.ApiKey))
         {
-            Send("chat.error", new { requestId, message = $"请先在设置中填写 {connection.Name} 的 API 密钥。" });
+            FailChat(requestId, $"请先在设置中填写 {connection.Name} 的 API 密钥。");
             return;
         }
 
@@ -289,7 +311,7 @@ public sealed partial class MainWindow
             SendSettingsState();
             if (!installedModels.Contains(model.Id, StringComparer.OrdinalIgnoreCase))
             {
-                Send("chat.error", new { requestId, message = "Ollama 未连接或当前模型未安装。" });
+                FailChat(requestId, "Ollama 未连接或当前模型未安装。");
                 return;
             }
         }

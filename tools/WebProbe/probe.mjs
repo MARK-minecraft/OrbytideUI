@@ -1037,6 +1037,89 @@ await wait(20);
 check('a failed plan shows the reason and a retry', /连接被拒绝/.test(card()) && !!document.querySelector('[data-kbrebuild="plan"]'));
 
 window.eval("state.kbSelected = ''");
+
+console.log('\n[17] 发送失败必须留下痕迹，取消必须有回音');
+// 一次真实事故：选中的云端模型没有可用密钥，宿主在 chat.started 之前就失败。
+// 页面当时只弹了一个 2 秒就消失的 toast，用户看到的是「点了发送，什么都没发生」。
+const chatOutbox = [];
+window.chrome.webview.postMessage = message => chatOutbox.push(message);
+window.eval("showEmpty(); requestId = ''; queuedSendText = '';");
+const composerInput = () => document.querySelector('#heroInput');
+const submitText = async (text) => {
+  composerInput().value = text;
+  composerInput().dispatchEvent(new window.Event('input', { bubbles: true }));
+  document.querySelector('#heroComposer').requestSubmit();
+  await wait(30);
+  return chatOutbox.filter(m => m.type === 'chat.send').pop();
+};
+
+const firstSend = await submitText('这条会失败');
+check('sending posts chat.send', !!firstSend && firstSend.text === '这条会失败', JSON.stringify(firstSend || {}));
+
+window.handleMessage({ data: { type: 'chat.error', payload: { requestId: firstSend.requestId, message: '请先在设置中填写 极客智坊 的 API 密钥。' } } });
+await wait(30);
+const failureRows = document.querySelectorAll('#messages .message');
+check('a failure before chat.started still leaves a message', failureRows.length === 1, String(failureRows.length));
+const failureText = failureRows[0] ? failureRows[0].textContent : '';
+check('the bubble names the reason, not just "请求失败"', /没有发出去/.test(failureText) && /API 密钥/.test(failureText), failureText.slice(0, 120));
+check('the failure is actionable: a settings entry exists', !!document.querySelector('#messages .act-fix'));
+check('the composer moves out of the hero so the conversation is visible',
+  window.eval('app.dataset.state') === 'chat' && !!document.querySelector('#dockSlot #heroComposer'));
+document.querySelector('#messages .act-fix').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+await wait(30);
+check('the fix action really opens settings', !document.querySelector('#settingsScrim').hidden);
+document.querySelector('#closeSettings').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+await wait(10);
+
+// 取消没有回音时，页面那个 requestId 清不掉，之后每次「发送」都只是再取消一次。
+window.eval("showEmpty(); requestId = 'req-stuck'; queuedSendText = '';");
+chatOutbox.length = 0;
+composerInput().value = '排队的第二条';
+composerInput().dispatchEvent(new window.Event('input', { bubbles: true }));
+document.querySelector('#heroComposer').requestSubmit();
+await wait(30);
+const cancelPost = chatOutbox.filter(m => m.type === 'chat.cancel').pop();
+check('sending while busy asks the host to cancel', !!cancelPost, JSON.stringify(chatOutbox.map(m => m.type)));
+check('the cancel carries the request id it is cancelling', cancelPost?.requestId === 'req-stuck', JSON.stringify(cancelPost || {}));
+check('nothing is posted as a normal send while the old stream may still be live',
+  !chatOutbox.some(m => m.type === 'chat.send'));
+
+window.handleMessage({ data: { type: 'chat.cancelled', payload: { requestId: 'req-stuck' } } });
+await wait(120);
+const replayed = chatOutbox.filter(m => m.type === 'chat.send').pop();
+check('the queued message is sent once the cancel is confirmed', !!replayed && replayed.text === '排队的第二条', JSON.stringify(chatOutbox.map(m => m.type)));
+window.eval("requestId = ''; queuedSendText = '';");
+
+// 代码工作区的安装进度曾经借走整条状态栏，卡在 0% 时聊天状态永远看不见。
+document.querySelector('#connectionStatus').textContent = '空闲';
+window.handleWorkEvent('ide.state', { installing: true, progress: 0 });
+await wait(20);
+check('the IDE install no longer hijacks the chat status line',
+  document.querySelector('#connectionStatus').textContent === '空闲',
+  document.querySelector('#connectionStatus').textContent);
+check('the install progress has its own slot', /0%/.test(document.querySelector('#ideStatus').textContent),
+  document.querySelector('#ideStatus').textContent);
+window.handleWorkEvent('ide.state', { installing: false, running: false });
+await wait(20);
+check('when the IDE is idle its slot is empty again', document.querySelector('#ideStatus').hidden === true);
+
+// 新建对话不能继承上一条的请求号：继承下来，下一次「发送」只会被当成一次取消。
+window.eval("requestId = 'req-old'; showEmpty();");
+chatOutbox.length = 0;
+composerInput().value = '新对话第一条';
+composerInput().dispatchEvent(new window.Event('input', { bubbles: true }));
+document.querySelector('#heroComposer').requestSubmit();
+await wait(30);
+check('a new conversation sends instead of silently cancelling itself',
+  chatOutbox.filter(m => m.type === 'chat.send').length === 1 && !chatOutbox.some(m => m.type === 'chat.cancel'),
+  JSON.stringify(chatOutbox.map(m => m.type)));
+window.eval("requestId = ''; queuedSendText = '';");
+
+// 空对话里「上下文」只是一个没有数字的空标签，读起来像坏掉的控件。
+window.eval('showEmpty()');
+await wait(10);
+check('an empty conversation does not show a blank context chip', document.querySelector('#contextChip').hidden === true);
+
 console.log(failures === 0 ? '\nALL PASS' : `\n${failures} FAILED`);
 dom.window.close();
 process.exit(failures === 0 ? 0 : 1);

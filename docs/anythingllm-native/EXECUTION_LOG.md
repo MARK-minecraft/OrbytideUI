@@ -712,3 +712,56 @@ tools/run-tests.ps1                  895 checks passed
 - 换**真模型**（OpenAI / Ollama）后的全量重建没有跑过：需要云 Key 或本机 Ollama。当前证明的是"删掉的向量能补回来"，不是"换模型后新旧向量不混"——后者靠的是清缓存与全量重建两条代码路径，只有单元与页面断言，没有真实模型证据。
 - 重建是同步调用，几分钟的重建期间页面只有三句进度，没有逐篇进度条（上游 `update-embeddings` 不提供事件流）。
 - 设置页的嵌入区块、文档库的重建卡只有 jsdom 断言，真实 WebView2 观感待复看。
+
+---
+
+## 修复：点「发送」没有任何反应（三条静默路径）
+
+日期：2026-12-06
+用户现场：选中 `极客智坊 / glm-4.6v-flash`，输入框有字，点发送后界面毫无变化。
+
+### 先查证据，再改代码
+
+宿主日志（`publish/stage08/app-data/logs/app-20261206.log`，16:36–16:40 区间）与 `sessions/` 目录给出的结论是**否定性**的，但它很关键：
+
+| 证据 | 结果 | 含义 |
+|---|---|---|
+| `Handling WebView2 message failed` | 无 | 路由没有抛异常 |
+| `Web UI error`（页面 `window.onerror` 上报） | 无 | 页面没有 JS 异常 |
+| `sessions/` 里没有这条消息 | 无落盘 | `chat.started` 从未发出（该事件在 `turns.Add` 之后） |
+| `chat.send rejected`（本次新增日志） | 无（修复前无此日志） | 无法区分；正是缺日志才要补 |
+
+三条都不存在，只剩一种解释：**那次点击根本没走到宿主**。页面里唯一能吞掉点击又不留痕的分支，是 `submit()` 里的 `if (requestId) { post('chat.cancel'); return; }`——而宿主当时的 `chat.cancel` 在"没有在跑任何生成"时**不回任何事件**。于是 `requestId` 永远清不掉，之后每一次点击都只是再发一次取消：按钮看起来彻底失灵。
+
+同时确认了另一件事：`极客智坊` 的密钥**存在**（`key=present`，本次新增的启动日志逐 provider 记录有无，不记录内容）。所以不是密钥缺失，也排除了"页面提示没看见"。
+
+### 改动
+
+| 文件 | 内容 |
+|---|---|
+| `prototype/web/js/input.js` | 生成中按下发送 → 先把这条排队，再发 `chat.cancel`（带 `requestId`），确认停止后自动补发；顺带删掉未在契约里的 `searchOnce` |
+| `prototype/web/js/bridge.js` | `chat.error` 在没有气泡时**新建一条失败气泡**（"这条没有发出去：原因"）并给"打开设置"入口；`chat.cancelled` 回来时补发排队的那条 |
+| `prototype/web/js/chat-messages.js` | `appendFixAction()`；`showEmpty()` 清掉 `requestId`（新对话不继承死请求号）；`#contextChip` 在空对话/无元数据时隐藏 |
+| `prototype/web/js/bridge-work.js` | 代码工作区的安装进度改写到独立的 `#ideStatus`，不再占用 `#connectionStatus`（它曾让安装卡 0% 时聊天状态永远看不见） |
+| `prototype/web/index.html`、`styles/base.css` | 新增 `#ideStatus` 槽位与样式 |
+| `prototype/web/js/core.js` | 新增 `queuedSendText` |
+| `prototype/IpcRouter.cs` | `chat.cancel` 在无生成可取消时也回 `chat.cancelled`——取消必须总有回音 |
+| `prototype/ChatPipeline.cs` | 新增 `FailChat()`：所有 `chat.started` 之前的失败都写 `chat.send rejected <id>: <原因>` 再发 `chat.error`；`SendChatCoreAsync` 外层补 `catch`，把工作区/会话落盘阶段的异常也变成可见失败 |
+| `prototype/MainWindow.xaml.cs` | 启动日志逐 provider 记录 `key=present|absent` 与 baseUrl（不记录内容） |
+| `prototype/Ipc/Contracts.cs` | `chat.cancel` 增加 `requestId` 字段 |
+| `tools/WebProbe/probe.mjs` | 新增 `[17]` 15 项断言 |
+
+### 基线命令与真实结果
+
+```
+dotnet build -c Debug / Release      0 警告 0 错误
+tools/IpcGen                         79 events / 97 commands，已同步
+tools/IpcProbe                       ALL PASS（含 chat.cancel 的 requestId 已声明）
+tools/WebProbe                       272 项全过（[17] 15 项新增）
+tools/run-tests.ps1                  910 checks passed in 145.4s（WebProbe 272、IpcProbe 32、其余不变）
+```
+
+### 未验证项
+
+- **原始触发条件没有被复现**：本机 agent 会话里启动 exe 时，第二个 WebView2（代码工作区）在 `EnsureCoreWebView2Async` 处不返回，页面永远不会加载，因此抓不到页面内证据（DevTools 端口能连、`Runtime.evaluate` 一律超时）。上面的结论来自"三条痕迹全无"的排除推理，不是现场复现。
+- 修复后**真实模型是否真能发出消息**仍未验证：需要用户点一次。若仍失败，新构建会把原因写进气泡与日志（`chat.send rejected` / `Web UI error`），下一轮就有确凿证据。

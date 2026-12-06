@@ -167,7 +167,7 @@ public static class IpcContract
         new("attachment.list", IpcDirection.ToHost),
         new("attachment.remove", IpcDirection.ToHost, "id"),
         new("catalog.sync", IpcDirection.ToHost),
-        new("chat.cancel", IpcDirection.ToHost),
+        new("chat.cancel", IpcDirection.ToHost, "requestId"),
         new("chat.compact", IpcDirection.ToHost, "requestId"),
         new("chat.regenerate", IpcDirection.ToHost, "requestId", "mode"),
         new("chat.retry", IpcDirection.ToHost, "requestId", "mode"),

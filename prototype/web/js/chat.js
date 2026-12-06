@@ -214,7 +214,7 @@ function regenerateAnswer(row) {
   if (requestId) {
     // 先取消旧流；等 chat.cancelled 回来（旧流已完全退出）再自动重新生成。
     queuedRegenerate = row || activeAssistantRow;
-    post('chat.cancel');
+    post('chat.cancel', { requestId });
     showToast('正在停止当前生成，结束后自动重新生成…');
     return;
   }

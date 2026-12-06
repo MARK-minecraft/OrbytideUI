@@ -41,6 +41,8 @@ let pendingAttachments = [];
 let totals = { inputTokens: 0, outputTokens: 0, cachedTokens: 0, costUsd: 0, requests: 0 };
 let lastCallMeta = { model: '', provider: '', api: '', host: '', durationMs: 0, at: '', mode: 'chat', injected: 0 };
 let requestId = '';
+// 用户在上一条还在生成时又按了发送：这条留在这里，等 chat.cancelled 回来再自动发出。
+let queuedSendText = '';
 let activeAssistantBody = null;
 let activeAssistantText = '';
 let activeAssistantRow = null;

@@ -27,6 +27,15 @@ const WORK_EVENTS = new Set([
 
 function isWorkEvent(type) { return WORK_EVENTS.has(type); }
 
+/* 代码工作区的状态有自己的位置。以前它借用 #connectionStatus，
+   安装卡在 0% 时就把整条状态栏永久占住，聊天出错也看不到。 */
+function setIdeStatus(text) {
+  const el = $('#ideStatus');
+  if (!el) return;
+  el.textContent = text || '';
+  el.hidden = !text;
+}
+
 function handleWorkEvent(type, payload) {
   switch (type) {
     case 'net.stats': netTick(payload); break;
@@ -115,8 +124,9 @@ function handleWorkEvent(type, payload) {
     case 'ide.state': {
       const previous = state.ide?.message || '';
       state.ide = payload;
-      if (payload.installing) $('#connectionStatus').textContent = `正在安装 VS Code Server… ${payload.progress || 0}%`;
-      else if (payload.running) $('#connectionStatus').textContent = `代码工作区 · localhost:${payload.port}`;
+      if (payload.installing) setIdeStatus(`代码工作区 · 安装 ${payload.progress || 0}%`);
+      else if (payload.running) setIdeStatus(`代码工作区 · :${payload.port}`);
+      else setIdeStatus('');
       if (payload.message && payload.message !== previous && /失败|超时|未找到|取消/.test(payload.message)) showToast(payload.message);
       refreshWorkspacePane();
       break;

@@ -309,7 +309,7 @@ export interface CommandPayloads {
   "attachment.list": Record<string, unknown>;
   "attachment.remove": { id?: unknown; };
   "catalog.sync": Record<string, unknown>;
-  "chat.cancel": Record<string, unknown>;
+  "chat.cancel": { requestId?: unknown; };
   "chat.compact": { requestId?: unknown; };
   "chat.regenerate": { requestId?: unknown; mode?: unknown; };
   "chat.retry": { requestId?: unknown; mode?: unknown; };

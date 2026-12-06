@@ -125,6 +125,15 @@ public sealed partial class MainWindow : System.Windows.Window
                 $"Settings loaded: {settings.Connections.Count} providers, " +
                 $"selected={settings.GetSelectedConnection()?.Name ?? "(none)"}, " +
                 $"model={settings.SelectedModelId}");
+            // 一把解不开的密钥和一把没填的密钥，在界面上长得一模一样，但修法完全不同。
+            // 只记有无，不记内容：这一行是排查「发送没反应」的第一手证据。
+            foreach (var connection in settings.Connections)
+            {
+                PrototypeLog.Write(
+                    $"  provider {connection.Name} ({connection.Vendor}) " +
+                    $"key={(string.IsNullOrWhiteSpace(connection.ApiKey) ? "absent" : "present")} " +
+                    $"base={connection.BaseUrl}");
+            }
         }
         catch (Exception exception)
         {

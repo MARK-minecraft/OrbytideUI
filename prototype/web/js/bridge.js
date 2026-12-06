@@ -249,12 +249,20 @@ function handleMessage(event) {
         queuedRegenerate = null;
         window.setTimeout(() => regenerateAnswer(target), 80);
       }
+      // 用户在生成中按了发送：旧流已经确认停下，这一条现在自动发出。
+      if (queuedSendText) {
+        const text = queuedSendText;
+        queuedSendText = '';
+        const input = $('#heroInput');
+        if (input) input.value = text;
+        window.setTimeout(() => { if (input) submit(input); }, 60);
+      }
       break;
     case 'chat.error':
       if (payload.requestId && requestId && payload.requestId !== requestId) break;
       requestId = '';
       stopStreamClock();
-      $('#speedStatus').textContent = '0.0 tok/s';
+      setSpeedIdle();
       if (activeAssistantBody) {
         const failure = payload.message || '请求失败';
         activeAssistantBody.innerHTML = renderMarkdown(activeAssistantText ? `${activeAssistantText}\n\n**请求失败**：${failure}` : `**请求失败**：${failure}`);
@@ -264,6 +272,18 @@ function handleMessage(event) {
         }
         activeAssistantBody = null;
         activeAssistantRow = null;
+      } else {
+        // 失败发生在 chat.started 之前（没填密钥、模型不可用、工作区写不进去……）：
+        // 这时页面连一个气泡都没有。以前只留一个几秒就消失的 toast，用户看到的就是
+        // 「点了发送没反应」。失败必须像回答一样留在对话里，并且能直接去修。
+        showChat(false);
+        const text = `**这条没有发出去**：${payload.message || '请求失败'}`;
+        const row = appendMessage('assistant', text).parentElement;
+        if (row) {
+          row.dataset.raw = text;
+          appendMessageActions(row, text);
+          appendFixAction(row, payload.message || '');
+        }
       }
       dlFinish('接收失败', (payload.message || '请求失败').slice(0, 42), 'bad');
       $('#connectionStatus').textContent = '请求失败';

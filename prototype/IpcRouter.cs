@@ -334,7 +334,16 @@ public sealed partial class MainWindow
                     await RegenerateAsync(GetString(message, "requestId"), NormalizeMode(GetString(message, "mode")));
                     break;
                 case "chat.cancel":
-                    generationCancellation?.Cancel();
+                    // 取消必须总有回音。没有回音，页面那个 requestId 就永远清不掉，
+                    // 之后每一次「发送」都变成再发一次取消——按钮看起来彻底失灵。
+                    if (generationCancellation is null)
+                    {
+                        Send("chat.cancelled", new { requestId = GetString(message, "requestId") });
+                    }
+                    else
+                    {
+                        generationCancellation?.Cancel();
+                    }
                     break;
                 case "tool.decision":
                     ResolveApproval(GetString(message, "id"), GetString(message, "decision"));

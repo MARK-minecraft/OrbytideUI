@@ -71,6 +71,10 @@ function showEmpty() {
   activeThink = null;
   activeSystemPrompt = '';
   pendingRegenerate = false;
+  // 新对话不继承上一条的请求号。留着它，下一次「发送」只会被当成一次取消——
+  // 那是「按钮彻底没反应」的另一种死法。
+  requestId = '';
+  queuedSendText = '';
   setPage('chat');
   trailReset();
   if (typeof renderStartGuide === 'function') renderStartGuide();
@@ -250,11 +254,33 @@ function updateSummary() {
   summary.textContent = first + (meta ? `\n${meta}` : '');
   summary.hidden = false;
 }
+/* 失败时给一条能立刻执行的出路：能改的都是设置里的东西，就别让用户自己去找。 */
+function appendFixAction(row, failure) {
+  if (!row) return;
+  const bar = row.querySelector('.msg-actions');
+  if (!bar || bar.querySelector('.act-fix')) return;
+  const fix = document.createElement('button');
+  fix.type = 'button';
+  fix.className = 'act act-fix';
+  fix.textContent = '打开设置';
+  fix.addEventListener('click', () => {
+    if (typeof openSettings === 'function') openSettings('models');
+  });
+  bar.append(fix);
+  const hint = document.createElement('span');
+  hint.className = 'act-meta';
+  hint.textContent = /密钥|模型|服务|Ollama|连接/.test(failure) ? '填好之后重新发送即可' : '';
+  if (hint.textContent) bar.append(hint);
+}
 function renderContextChip() {
   const used = estimateTokens();
   const max = activeMaxInput || 0;
   const chip = $('#contextChip');
-  if (!max) { chip.textContent = used ? `上下文 ~${fmtTok(used)}` : '上下文'; return; }
+  if (!chip) return;
+  // 空对话、又没有模型元数据时，它只是一个没有数字的空标签——看起来像坏掉的控件。
+  chip.hidden = app.dataset.state !== 'chat' || (!used && !max);
+  if (chip.hidden) return;
+  if (!max) { chip.textContent = `上下文 ~${fmtTok(used)}`; return; }
   const pct = Math.min(100, Math.round(used / max * 100));
   // Without real metadata the window is a documented fallback, not a measurement.
   chip.textContent = budgetEstimated ? `上下文 ~${pct}%（估算）` : `上下文 ${pct}%`;
@@ -386,6 +412,6 @@ $('#dlCancel').addEventListener('click', () => {
   $('#dlCancel').disabled = true;
   $('#dlCancel').textContent = '正在取消…';
   $('#dlTitle').textContent = '正在取消';
-  post('chat.cancel');
+  post('chat.cancel', { requestId });
 });
 $('#dlX').addEventListener('click', dlHide);

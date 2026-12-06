@@ -309,7 +309,7 @@
     "attachment.list": Object.freeze([]),
     "attachment.remove": Object.freeze(["id"]),
     "catalog.sync": Object.freeze([]),
-    "chat.cancel": Object.freeze([]),
+    "chat.cancel": Object.freeze(["requestId"]),
     "chat.compact": Object.freeze(["requestId"]),
     "chat.regenerate": Object.freeze(["requestId", "mode"]),
     "chat.retry": Object.freeze(["requestId", "mode"]),

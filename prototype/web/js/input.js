@@ -6,7 +6,14 @@ function submit(textarea) {
   const command = /^\/([a-z][\w-]*)(?:\s+([\s\S]*))?$/i.exec(text);
   const known = command && slashCommands.find(item => item.name === `/${command[1].toLowerCase()}`);
   if (known) { runSlashCommand(known.id, (command[2] || '').trim()); return; }
-  if (requestId) { post('chat.cancel'); return; }
+  if (requestId) {
+    // 取消不是终点：这条先排队，等宿主确认旧流已经停下，再自动发出去。
+    // 只发 cancel 不排队的话，用户得连点两次才知道「第一次只是停止」。
+    queuedSendText = text;
+    post('chat.cancel', { requestId });
+    showToast('正在停止上一条，停止后自动发送');
+    return;
+  }
   if (pendingAttachments.some(item => item.status === 'busy')) { showToast('附件还在上传，请稍等'); return; }
   requestId = `req-${Date.now()}-${Math.random().toString(16).slice(2)}`;
   const sentMode = effectiveMode();
@@ -15,7 +22,6 @@ function submit(textarea) {
     text,
     requestId,
     mode: sentMode,
-    searchOnce: searchRequested,
     rag,
     workspace: rag === 'off' ? '' : ragWorkspaceSlug(),
     attachmentIds: pendingAttachments.map(item => item.id)
