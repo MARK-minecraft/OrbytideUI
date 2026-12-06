@@ -81,6 +81,8 @@ function handlePanelEvent(type, payload) {
       if (payload.developerMode !== undefined) applyDeveloperMode(!!payload.developerMode);
       state.approvedTools = payload.approvedTools || [];
       if (payload.version) state.version = payload.version;
+      if (payload.chatEngine) state.chatEngine = payload.chatEngine;
+      if (payload.dsh) state.dsh = payload.dsh;
       // A provider can carry hundreds of models. Rebuilding every settings row takes long
       // enough to freeze an answer that is still streaming, so only pay that cost when the
       // settings scrim is actually open; the top bar is cheap and always follows.

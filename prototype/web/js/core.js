@@ -12,6 +12,9 @@ const state = { providers: [], selectedConnectionId: '', selectedModelId: '', lo
 state.embedding = null;
 state.embeddingTest = null;
 state.embeddingNeedsRestart = false;
+// 任务引擎：native（本进程流式）或 dsh（子进程）。dsh 可用性由宿主探测后随 settings.state 一起下发。
+state.chatEngine = 'native';
+state.dsh = { available: false, reason: '', root: '' };
 
 function applyDeveloperMode(on) {
   state.developerMode = !!on;

@@ -109,6 +109,9 @@ public sealed partial class MainWindow
                     SetDeveloperMode(message.TryGetProperty("enabled", out var flag)
                         && flag.ValueKind == JsonValueKind.True);
                     break;
+                case "settings.chatEngine":
+                    SetChatEngine(GetString(message, "engine"));
+                    break;
                 case "settings.preset":
                     AddPreset(GetString(message, "name"));
                     break;
@@ -348,7 +351,10 @@ public sealed partial class MainWindow
                     }
                     else
                     {
+                        // 两个引擎两种停法：原生靠 token，dsh 靠杀整棵进程树。先到先得，
+                        // 另一个是空操作。
                         generationCancellation?.Cancel();
+                        Dsh.Cancel();
                     }
                     break;
                 case "tool.decision":

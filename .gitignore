@@ -26,6 +26,9 @@ crash/
 # Headless probes create GUID-named roots under their own folder. Cleanup is best effort;
 # ignore the leftovers so a failed run never dirties the worktree.
 tools/**/probe-*/
+# A dev-only DeepSeek Harness runtime (node.exe + a junction to a 1.4GB install) used to
+# exercise the bridge against the real thing. Never committed; see docs/anythingllm-native/DSH_ENGINE.md.
+tools/DshEngineProbe/real-runtime/
 # AgentToolsProbe runs from the repo root (its cwd is the workspace under test).
 /probe-*/
 

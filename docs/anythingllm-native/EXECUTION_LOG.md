@@ -911,3 +911,63 @@ tools/run-tests.ps1                    985 checks passed in 83.2s
 ### 七、未验证
 
 真实渲染仍未复看：本会话 WebView2 调试目标不可用。需要你打开 exe 看四处：轨迹页（现在应该列出最后一轮的系统/用户/上下文/助手/工具）、输入框上方的排队行、生成中的方形停止键、通用设置里开发者模式开/关的显隐差。
+
+## 2026-12-06 20:40 DeepSeek Harness 接缝：能接，但接成聊天引擎是倒退
+
+交接文件（`dsh聊天fork-交接.md`）留下的下一步是"回云主机看 install、构建、落 Windows 项目"。这次没有云主机的 `vm` 通道可用，于是从两头把它做实：本机把 dsh 装起来跑真实一轮，同时把桥写成产品代码。
+
+### 一、实测（不是推测）
+
+用 npm 上的 `@deepseek-ai/dsh@0.2.2-rc.5` + Node 24.23.0：
+
+| 项 | 数值 |
+|---|---|
+| 冷启动 `--help` | 21.1 s |
+| 一次 run（缺 Key，直接报错） | 7.8 s |
+| 真实一轮（Ollama `deepseek-r1:8b`） | 98.4 s，思考与回答各一整块 |
+| 续会话第 2 轮（`--session-id`，命中 prompt cache） | 38.8 s |
+| `node_modules` | **1.4 GB**，338 个 `@deepseek-ai/*` |
+| 上游源码 tarball（`ghfast.top` 镜像） | 51.8 MB，解压 254 MB |
+
+关键发现：**`--json` 是提交点投影，没有逐 token 流**。源码 `packages/bundle/headless/src/json-stream.ts` 订阅 `session/event`，只在 `assistant/message` 提交时把 `text`/`thinking` 整块写出。所以"接上 dsh 就能流式"是错的，接成聊天引擎等于把现在能逐字出的对话换成"安静 90 秒然后整段出现"。
+
+### 二、桥（代码）
+
+- `prototype/DshEngine.cs`：定位运行时、起子进程、读 NDJSON、取消杀树、会话号落盘；
+- `prototype/DshEvents.cs`：纯函数解析器（一行 → 一个事件），真实运行抓的 8 行作为常量；
+- `prototype/ChatPipeline.Dsh.cs`：与原生路径共享外壳（会话目录、轨迹、RAG、chat.* 事件），只替换中间一步；
+- `ChatPipeline.SendChatAsync` 分流：`ShouldUseDsh(mode)` = 设置为 dsh **且** Agent/搜索 **且** 运行时存在；
+- `settings.chatEngine`（新命令）+ `settings.state.chatEngine/dsh`；通用设置新增「任务引擎」一节；
+- `chat.cancel` 同时取消 dsh（先到先得，另一个是空操作）。
+
+三个坑，都写进了 API_MAP：
+
+1. `--patch` 必须排在内层参数之前，否则 `unknown option '--patch'`（探针 `[4b]` 红过）；
+2. 失败一轮没有 `error` 事件，只有 `final.reason.kind=error` + 空文本；
+3. 同一会话只能有一个写者 → 第二次并发直接拒绝，不排队。
+
+### 三、设置页必须能说"为什么点不了"
+
+「Agent 与搜索模式」两个按钮 + 三行说明：只影响哪两种模式、dsh 的回答按步提交（代价）、
+以及不可用时的原因与安装路径（`node.exe` + `node_modules/@deepseek-ai/dsh` + `routes.patch.yml`）。
+运行时信息与"当前选了谁"无关——选着原生的人同样有权知道另一个为什么点不了。
+
+### 四、基线
+
+```
+dotnet build -c Debug / Release        0 警告 0 错误
+tools/IpcGen                           80 events / 100 commands
+tools/WebProbe                         330 项（[19]+8）
+tools/DshEngineProbe                   37 项（新，含真子进程）
+tools/run-tests.ps1                    1031 checks passed in 137.7s
+```
+
+`DshEngineProbe` 的 `[4b]` 是对**真 dsh** 的用例（`ORBYTIDE_DSH_REAL` 指向运行时），本机跑过：
+42.7 s、两字回答、usage 正常、事件序列与文档一致。
+
+### 五、没有做的
+
+- 没有签入 vendor 子集，也没有在 Windows 上跑通 `pnpm install && build`；现在用的是 npm 上
+  同版本的**已构建产物**。所以准确说法是"接缝完成、对着真运行时验证过"，"源码级 fork"仍是待办。
+- `chat.compact` 与 RAG 注入没接给 dsh：两条压缩链路同时开会变成两个写者。
+- dsh 模式没有把本应用的权限表映射过去，工具确认不弹窗——设置页已如实写明。

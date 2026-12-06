@@ -242,6 +242,12 @@ GET  /accepts                 支持的类型探测
 32. **只读集合属性会被反序列化静默丢掉**：`TrajectoryTurn.Steps { get; }` 序列化时写得出来，读回来却是空列表（System.Text.Json 默认不往只读集合里填元素）。更糟的是 `TrajectoryStore.Record` 是"读旧文件 → 追加 → 整份写回"，所以第二轮落盘时会把第一轮的步骤写成 `"Steps": []`——磁盘上真的丢了，不只是显示问题。真实证据：`stage08/app-data/sessions/2026-12-06 17-57-31-新对话/trace.json` 里 4 轮只有最后一轮有 5 个步骤。集合属性必须有 setter（或用 `[JsonInclude]`），派生标志（`IsEmpty`）要 `[JsonIgnore]`。
 33. **`settings.state` 回来时只重建了模型页**：`renderSettings()` 原先只画服务商/模型表，通用设置页停在打开那一刻的样子——点了「开启开发者模式」，宿主已经落盘并回了新状态，按钮还写着"当前：关闭"。凡是"状态驱动"的设置页，重渲染都必须跟随当前分页。
 
+34. **dsh 的 `--patch` 是外层选项，必须排在传给 headless 的参数之前**：`--profile headless --json --patch x.yml` 会被 headless 当成自己的选项，直接 `unknown option '--patch'`；正确顺序是 `--profile headless --patch x.yml --json …`。这类"外层解析器与会话应用各认一半参数"的地方，顺序就是语义。
+35. **dsh 的 `--json` 是提交点投影，不是 token 流**：`text`/`thinking` 来自已提交的 `assistant/message`，整块到达。任何"接上 dsh 就有逐字输出"的假设都是错的；它换来的是上游的工具、沙箱和技能生态，代价是推进感（`DSH_ENGINE.md` 有实测数字）。
+36. **`--json` 里没有"这一轮失败"的独立信号**：失败走 `turn_end.reason.kind = "error"` + 一条空文本的 `final`，`error` 事件只在 runner 自己崩时出现。判定成功必须同时看 `final.reason` 与进程退出码，否则"流格式正确"会被读成"成功"。
+37. **dsh 运行时是 1.4 GB，且要求 Node ≥ 24.9**：不能随包分发，也不该悄悄降级——没装就让设置页说清楚缺什么、往哪放，而不是给一个点不动的开关。
+38. **同一份会话只能有一个写者**：dsh 的 session 文件跨进程独占。桥里对第二次并发调用直接拒绝并说明原因，排队只会让第二个调用在超时后才发现自己被吞。
+
 
 ## 6. OrbytideUI 当前已封装（类型化）
 
@@ -346,6 +352,17 @@ GET  /accepts                 支持的类型探测
 | `settings.embedding` | ToWeb（追加字段） | `modelPath`（native 权重目录）/`modelPresent` |
 
 `turns[]` 的形状（落盘契约，页面与 `TrajectoryProbe` 共同断言）：`requestId`/`at`/`mode`/`model`/`connection`/`user`/`steps[]`/`durationMs`/`rounds`/`toolCalls`/`inputTokens`/`outputTokens`/`cachedTokens`/`cancelled`/`error`；`steps[]` 为 `kind`(`system|user|context|assistant|tool`)/`label`/`text`/`name`/`args`/`ok`/`ms`/`round`/`final`。
+
+### 6.4 25 阶段新增 IPC（任务引擎）
+
+| 名称 | 方向 | 字段 |
+|---|---|---|
+| `settings.chatEngine` | ToHost | `engine`：`native`（默认）｜`dsh` |
+| `settings.state` | ToWeb（追加字段） | `chatEngine`/`dsh{available,reason,root,patch,node}`/`version` |
+
+`chatEngine` 只影响 Agent 与搜索：普通对话始终走原生流式，因为 dsh 没有逐 token 输出。
+切到 `dsh` 前宿主会先探测运行时；探测不到就回 `settings.error` 并保持原值——把用户切到一个
+只会报错的引擎上，比不让切更糟。
 
 ## 7. 补丁清单（上游文件改动登记）
 

@@ -283,7 +283,10 @@
 | 开发者模式 | 唯一证据闸门：速率/ttft/首字延迟、token、模型地址与接口、检索相关度、注入字符、会话下方账单摘要、代理页、数据位置、运行诊断；关着时全部不出现 | 已落地（`WebProbe [18]` 13 项） |
 | 生成中交互 | 无浮动接收卡；发送键变方形停止键 + Esc；排队消息以一行可见（立即发送/编辑/取消） | 已落地（`WebProbe [17]`） |
 | 语言 / 更新渠道 | 仅中文、无更新器 | **有意不做**（做出来是假开关） |
-| DeepSeek Harness 源码 fork | 未进行（481 MB Electron/TypeScript，整体并入会改写 15 的原生 UI） | 未做，已记录决策 |
+| dsh 模式的普通对话 | 不提供：dsh 无逐 token 流，接上等于取消流式 | **有意不做**（ADR-0019） |
+| DeepSeek Harness 接缝 | `dsh --profile headless --json` 子进程；NDJSON → `chat.delta/thinking/usage/done`；`--session-id` 按对话目录落盘；取消杀整树；并发第二个被拒；`DshEngineProbe` 37 项（含真运行时用例） | 已落地（ADR-0019） |
+| 任务引擎设置 | 「Agent 与搜索模式」：原生流式 / DeepSeek Harness；运行时可用性、Node 版本、路由文件、缺失原因都在页面上；`WebProbe [19]` 8 项 | 已落地 |
+| DeepSeek Harness 源码级 fork | 运行时用 npm 同版本构建产物（1.4 GB，Node ≥ 24.9 无法随包分发）；vendor 424 包子集与 Windows `pnpm build` **未做**；自有补丁 0 文件 0 行 | **未做**（路径见 `DSH_ENGINE.md` 第六节） |
 
 ## 追踪规则
 

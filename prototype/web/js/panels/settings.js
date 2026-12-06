@@ -173,6 +173,32 @@ function prefSeg(pref, options) {
 function prefRow(pref, title, hint, options) {
   return `<div class="field prefrow"><label>${esc(title)}</label>${prefSeg(pref, options)}<div class="hintline">${esc(hint)}</div></div>`;
 }
+/* 任务引擎：普通对话永远走原生流式，只有 Agent 与搜索可以选择 dsh。
+   这一行必须说清楚两件事——它只影响哪两种模式，以及为什么有时候切不过去。 */
+function engineRow() {
+  const dsh = state.dsh || { available: false, reason: '' };
+  const current = state.chatEngine === 'dsh' ? 'dsh' : 'native';
+  const detail = '逐字输出、随时可见速率与首字延迟，Agent 的工具调用走本进程。';
+  // 运行时在哪、用哪个 Node 是"这个选项是什么"的一部分，和此刻选没选它无关。
+  const where = dsh.available
+    ? `<div class="hintline">运行时：${esc(dsh.root)}${dsh.node ? `　·　Node ${esc(dsh.node)}` : ''}${dsh.patch ? `<br>模型路由：${esc(dsh.patch)}` : ''}</div>`
+    : '';
+  // 不可用时的原因**跟当前选择无关**：选着原生的人同样有权知道另一个为什么点不了。
+  const missing = dsh.available ? '' : `<div class="hintline">DeepSeek Harness 现在用不了：${esc(dsh.reason || '未知原因')}<br>
+    把 node.exe 与 node_modules/@deepseek-ai/dsh 放到 <code>${esc(dsh.root || '%LocalAppData%\\OrbytideUI\\dsh')}</code>，
+    或设置环境变量 <code>ORBYTIDE_DSH_RUNTIME</code> 指向它；模型路由写在同目录的 <code>routes.patch.yml</code>。</div>`;
+  return `<div class="field prefrow"><label>Agent 与搜索模式</label>
+    <div class="prefseg">
+      <button type="button" class="btn${current === 'native' ? ' on' : ''}" data-action="chatEngine" data-engine="native">原生流式</button>
+      <button type="button" class="btn${current === 'dsh' ? ' on' : ''}" data-action="chatEngine" data-engine="dsh"${dsh.available ? '' : ' disabled title="先安装 dsh 运行时"'}>DeepSeek Harness</button>
+    </div>
+    <div class="hintline">${current === 'dsh' ? 'Agent 与搜索交给 DeepSeek Harness；普通对话仍然流式。' : detail}</div>
+    ${where}
+    <div class="hintline">DeepSeek Harness 的回答是<b>按步提交</b>的：思考完、写完一步才成块出现，不会逐字跳动；它换来的是上游那套工具、沙箱与技能生态。普通对话不受这里影响，始终流式。</div>
+    ${missing}
+  </div>`;
+}
+
 function renderGeneral() {
   const pane = $('#paneGeneral');
   const p = state.prefs;
@@ -199,6 +225,8 @@ function renderGeneral() {
       [['queue', '排队发送'], ['interrupt', '打断并发送']])}
     ${state.developerMode ? prefRow('perfDetail', '性能与用量', '状态栏显示多少数字：详细含速率与 token，简洁只留状态，隐藏则全部收起。关闭开发者模式时一律不显示。',
       [['detailed', '详细'], ['simple', '简洁'], ['hide', '隐藏']]) : ''}
+    <div class="sect-title"><b>任务引擎</b></div>
+    ${engineRow()}
     <div class="sect-title"><b>版本</b></div>
     <div class="field">
       <div class="hintline" style="line-height:1.75">当前版本：${esc(state.version || '本地构建')}<br>
@@ -459,6 +487,9 @@ document.addEventListener('click', event => {
         return;
       case 'developer':
         post('settings.developer', { enabled: action.dataset.enabled === '1' });
+        return;
+      case 'chatEngine':
+        post('settings.chatEngine', { engine: action.dataset.engine === 'dsh' ? 'dsh' : 'native' });
         return;
       case 'openProxy': switchPage('proxy'); return;
       case 'embeddingSave': {

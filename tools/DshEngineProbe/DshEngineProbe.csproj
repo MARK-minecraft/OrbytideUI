@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>DshEngineProbe</AssemblyName>
+    <RootNamespace>NativeAssistantPrototype</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <Using Include="System.IO" />
+    <Using Include="System.Text" />
+    <Using Include="System.Threading" />
+    <Using Include="System.Threading.Tasks" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- 与其它探针同一条规矩：编的是产品同一份文件，规则不能在这里通过、在那里不同。 -->
+    <Compile Include="..\..\prototype\DshEngine.cs" Link="DshEngine.cs" />
+    <Compile Include="..\..\prototype\DshEvents.cs" Link="DshEvents.cs" />
+    <Compile Include="..\..\prototype\ProcessJob.cs" Link="ProcessJob.cs" />
+    <Compile Include="..\..\prototype\ChildProcesses.cs" Link="ChildProcesses.cs" />
+  </ItemGroup>
+</Project>

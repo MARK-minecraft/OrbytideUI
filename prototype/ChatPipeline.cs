@@ -256,7 +256,15 @@ public sealed partial class MainWindow
         try
         {
             activeMode = mode;
-            await SendChatCoreAsync(text, requestId, attachmentIds, mode, regenerating, rag, ragWorkspace);
+            // 引擎分流：Agent/搜索可以交给 dsh 子进程；对话始终走原生流式（见 DshEngine 的注释）。
+            if (ShouldUseDsh(mode))
+            {
+                await SendChatDshAsync(text, requestId, attachmentIds, mode, regenerating, rag, ragWorkspace);
+            }
+            else
+            {
+                await SendChatCoreAsync(text, requestId, attachmentIds, mode, regenerating, rag, ragWorkspace);
+            }
         }
         catch (OperationCanceledException)
         {

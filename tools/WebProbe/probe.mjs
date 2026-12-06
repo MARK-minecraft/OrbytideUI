@@ -1326,6 +1326,45 @@ check('opening the trajectory page asks the host for the saved trace',
 
 window.eval("setPage('chat'); savePrefs({ stepDetail: 'detailed', collapsedReply: 'all', collapseSteps: 'answer', busySend: 'queue', fontSize: 14, theme: 'auto' })");
 
+console.log('\n[19] 任务引擎：能选，且说清楚为什么有时候选不了');
+// 一个假开关比没有开关更糟：这一行必须说明它只影响 Agent/搜索、dsh 不可用时按钮是禁用的、
+// 以及禁用时把缺什么写在旁边。
+sent.length = 0;
+window.chrome.webview.postMessage = message => sent.push(message);
+window.eval("state.dsh = { available: false, reason: '没有找到 dsh 运行时：C:/x/data/dsh', root: 'C:/x/data/dsh' }; state.chatEngine = 'native'; openSettings('general')");
+await wait(30);
+const generalPane = document.querySelector('#paneGeneral');
+const engineText = generalPane.textContent;
+check('general settings offers the engine section', engineText.includes('任务引擎'), engineText.slice(0, 80));
+check('both engines are named', engineText.includes('原生流式') && engineText.includes('DeepSeek Harness'));
+const dshButton = [...generalPane.querySelectorAll('[data-action="chatEngine"]')].find(b => b.dataset.engine === 'dsh');
+check('choosing deepseek harness is disabled while it is missing', dshButton?.disabled === true);
+check('a missing runtime states the path it looked in',
+  /没有找到 dsh 运行时/.test(engineText) && engineText.includes('C:/x/data/dsh'), engineText.slice(0, 200));
+check('the section says plain chat is unaffected', /普通对话不受这里影响/.test(engineText), engineText.slice(0, 200));
+
+window.eval("state.dsh = { available: true, reason: '', root: 'C:/x/data/dsh', node: 'v24.23.0', patch: 'C:/x/data/dsh/routes.patch.yml' }; renderGeneral()");
+await wait(20);
+const readyPane = document.querySelector('#paneGeneral');
+const readyButton = [...readyPane.querySelectorAll('[data-action="chatEngine"]')].find(b => b.dataset.engine === 'dsh');
+check('an installed runtime can be chosen', readyButton?.disabled === false);
+check('the installed runtime shows where it lives and which node it uses',
+  /v24\.23\.0/.test(readyPane.textContent) && /routes\.patch\.yml/.test(readyPane.textContent),
+  readyPane.textContent.slice(0, 200));
+
+sent.length = 0;
+readyButton.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+await wait(20);
+check('choosing it asks the host to switch engines',
+  sent.some(message => message?.type === 'settings.chatEngine' && message.engine === 'dsh'),
+  JSON.stringify(sent.map(m => m?.type)));
+
+// 宿主改回原生之后，按钮的选中态要跟着回来，而不是停在用户点过的那个位置。
+window.handleMessage({ data: { type: 'settings.state', payload: { chatEngine: 'native', dsh: { available: true, reason: '', root: 'C:/x/data/dsh' }, providers: [], catalog: {}, approvedTools: [] } } });
+await wait(30);
+const afterSwitch = [...document.querySelectorAll('#paneGeneral [data-action="chatEngine"]')].find(b => b.dataset.engine === 'native');
+check('the selected engine follows the host, not the click', afterSwitch?.classList.contains('on') === true);
+
 console.log(failures === 0 ? '\nALL PASS' : `\n${failures} FAILED`);
 dom.window.close();
 process.exit(failures === 0 ? 0 : 1);

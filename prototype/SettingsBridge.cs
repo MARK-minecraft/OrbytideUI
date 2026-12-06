@@ -443,8 +443,27 @@ public sealed partial class MainWindow
         developerMode = FeatureFlags.Current.DeveloperMode,
         approvedTools = permissions.Permanent.ToArray(),
         // 通用设置里要显示"当前版本"。取程序集版本，取不到就说明这是本地构建。
-        version = AppVersion()
+        version = AppVersion(),
+        // 聊天引擎：默认原生流式；dsh 只在 Agent/搜索里可选，且必须真的有运行时。
+        // 这三项一起发，是为了让界面能说"为什么不能用"，而不是只放一个点不动的开关。
+        chatEngine = FeatureFlags.Current.ChatEngine,
+        dsh = DshStatusPayload()
     });
+
+    private object DshStatusPayload()
+    {
+        var runtime = Dsh.Locate();
+        return new
+        {
+            available = runtime.Available,
+            reason = runtime.Reason,
+            root = runtime.Root,
+            patch = runtime.PatchPath,
+            // 读版本要起一个 node 进程（约 40ms），设置页刷新不频繁，代价可以接受；
+            // 不可用时留空，界面就不会显示一个假的版本号。
+            node = runtime.Available ? Dsh.NodeVersion(runtime) : string.Empty
+        };
+    }
 
     private static string AppVersion()
     {
@@ -460,6 +479,38 @@ public sealed partial class MainWindow
         {
             return string.Empty;
         }
+    }
+
+    /// <summary>
+    /// 选择 Agent/搜索用哪个引擎。切换前先看运行时在不在：把用户切到一个永远报错的引擎上，
+    /// 比不让切更糟。拒绝时给出缺什么、放哪里，并且状态保持不变。
+    /// </summary>
+    private void SetChatEngine(string engine)
+    {
+        var wanted = string.Equals(engine, "dsh", StringComparison.OrdinalIgnoreCase) ? "dsh" : "native";
+        if (wanted == "dsh")
+        {
+            var runtime = Dsh.Locate();
+            if (!runtime.Available)
+            {
+                Send("settings.error", new { message = runtime.Reason });
+                SendSettingsState();
+                return;
+            }
+        }
+
+        settings.Features ??= new FeatureFlags();
+        settings.Features.ChatEngine = wanted;
+        FeatureFlags.Apply(settings.Features);
+        var saveError = settingsStore.TrySave(settings);
+        if (!string.IsNullOrWhiteSpace(saveError))
+        {
+            Send("settings.error", new { message = saveError });
+            return;
+        }
+
+        SendSettingsState();
+        Send("settings.saved", new { message = wanted == "dsh" ? "Agent 与搜索改用 DeepSeek Harness" : "已改回原生流式引擎" });
     }
 
     /// <summary>

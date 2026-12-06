@@ -166,6 +166,7 @@ export type HostCommand =
   | "proxy.state"
   | "proxy.toggle"
   | "ready"
+  | "settings.chatEngine"
   | "settings.delete"
   | "settings.developer"
   | "settings.embedding"
@@ -260,7 +261,7 @@ export interface HostPayloads {
   "settings.error": { message?: unknown; };
   "settings.resources": { defaultRoot?: unknown; error?: unknown; ideBytes?: unknown; modelBytes?: unknown; ok?: unknown; origin?: unknown; requestId?: unknown; root?: unknown; writable?: unknown; };
   "settings.saved": { editId?: unknown; message?: unknown; };
-  "settings.state": { approvedTools?: unknown; catalog?: unknown; developerMode?: unknown; local?: unknown; permissionConfirm?: unknown; providers?: unknown; selectedConnectionId?: unknown; selectedModelId?: unknown; };
+  "settings.state": { approvedTools?: unknown; catalog?: unknown; chatEngine?: unknown; developerMode?: unknown; dsh?: unknown; local?: unknown; permissionConfirm?: unknown; providers?: unknown; selectedConnectionId?: unknown; selectedModelId?: unknown; version?: unknown; };
   "tool.confirm": { args?: unknown; detail?: unknown; name?: unknown; title?: unknown; };
   "tool.confirm.closed": { decision?: unknown; id?: unknown; };
   "trajectory.state": { conversationId?: unknown; ok?: unknown; requestId?: unknown; stats?: unknown; title?: unknown; turns?: unknown; updatedAt?: unknown; };
@@ -352,6 +353,7 @@ export interface CommandPayloads {
   "proxy.state": Record<string, unknown>;
   "proxy.toggle": { enabled?: unknown; };
   "ready": Record<string, unknown>;
+  "settings.chatEngine": { engine?: unknown; };
   "settings.delete": { id?: unknown; };
   "settings.developer": { enabled?: unknown; };
   "settings.embedding": { baseUrl?: unknown; batchSize?: unknown; clearKey?: unknown; dimensions?: unknown; key?: unknown; model?: unknown; provider?: unknown; requestId?: unknown; similarityThreshold?: unknown; topN?: unknown; };

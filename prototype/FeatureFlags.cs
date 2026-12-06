@@ -17,6 +17,13 @@ internal sealed class FeatureFlags
     public bool PermissionConfirm { get; set; } = true;
 
     /// <summary>
+    /// Which engine answers Agent / Search turns: <c>native</c> (the streaming client in this
+    /// process) or <c>dsh</c> (a DeepSeek Harness child process). Plain chat always stays on the
+    /// native path — dsh reports text at commit points, so it cannot stream a conversation.
+    /// </summary>
+    public string ChatEngine { get; set; } = "native";
+
+    /// <summary>
     /// Shows the numbers that prove the machine works — token rates, token counts, model host,
     /// retrieval scores, the injection preview. Off by default: a normal user asked for an
     /// answer, not for the instrumentation that produced it.
@@ -76,13 +83,32 @@ internal sealed class FeatureFlags
                 return fallback;
             }
 
+            string Text(string name, string fallback)
+            {
+                foreach (var property in node.EnumerateObject())
+                {
+                    if (!string.Equals(property.Name, name, StringComparison.OrdinalIgnoreCase))
+                    {
+                        continue;
+                    }
+
+                    return property.Value.ValueKind == JsonValueKind.String
+                           && !string.IsNullOrWhiteSpace(property.Value.GetString())
+                        ? property.Value.GetString()!.Trim()
+                        : fallback;
+                }
+
+                return fallback;
+            }
+
             return current = new FeatureFlags
             {
                 SingleInstance = Flag("singleInstance", true),
                 CrashDump = Flag("crashDump", false),
                 CrashFatal = Flag("crashFatal", false),
                 LegacyContext = Flag("legacyContext", false),
-                PermissionConfirm = Flag("permissionConfirm", true)
+                PermissionConfirm = Flag("permissionConfirm", true),
+                ChatEngine = Text("chatEngine", "native")
             };
         }
         catch (Exception exception)
