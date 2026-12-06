@@ -117,12 +117,24 @@ internal sealed class DshEngine
         };
     }
 
-    /// <summary>node 的版本，用来在设置页回答「为什么它不跑」。</summary>
+    /// <summary>
+    /// node 的版本，用来在设置页回答「为什么它不跑」。按 node.exe 的路径与时间戳缓存：
+    /// 这个值只在有人替换 node.exe 时才会变，而 settings.state 会被多条路径反复触发，
+    /// 每次都起一个进程只为读一行版本号是浪费。
+    /// </summary>
+    private static readonly Dictionary<string, (DateTime Stamp, string Version)> versionCache = new(StringComparer.OrdinalIgnoreCase);
+
     public string NodeVersion(Runtime runtime)
     {
         if (!runtime.Available) return string.Empty;
         try
         {
+            var stamp = File.GetLastWriteTimeUtc(runtime.NodePath);
+            if (versionCache.TryGetValue(runtime.NodePath, out var cached) && cached.Stamp == stamp)
+            {
+                return cached.Version;
+            }
+
             using var probe = new Process
             {
                 StartInfo = new ProcessStartInfo(runtime.NodePath, "-v")
@@ -136,6 +148,7 @@ internal sealed class DshEngine
             probe.Start();
             var text = probe.StandardOutput.ReadToEnd().Trim();
             probe.WaitForExit(4000);
+            versionCache[runtime.NodePath] = (stamp, text);
             return text;
         }
         catch (Exception exception)
