@@ -10,6 +10,7 @@ function openSettings(page = 'models') {
   post('settings.open');
   // The resource folder is shown on the general page; ask once when the dialog opens.
   post('settings.resources');
+  post('settings.embedding');
 }
 function closeSettings() { $('#settingsScrim').hidden = true; editingId = null; draft = null; }
 function switchPage(page) {
@@ -186,6 +187,8 @@ function renderGeneral() {
         ? `<div style="margin-top:8px">${state.approvedTools.map(name => `<div style="display:flex;gap:8px;align-items:center;margin-top:5px"><code style="font:11px var(--mono)">${esc(name)}</code><button class="btn tiny" data-action="revokeTool" data-id="${esc(name)}">撤销</button></div>`).join('')}</div>`
         : '<div class="hintline" style="margin-top:6px">还没有永久授权。确认卡里点「总是允许」的工具会出现在这里。</div>'}
     </div>
+    <div class="sect-title"><b>嵌入模型</b></div>
+    <div class="field" id="embedBox"><div class="hintline">正在读取…</div></div>
     <div class="sect-title"><b>资源目录</b></div>
     <div class="field" id="resourceBox"><div class="hintline">正在读取…</div></div>
     <div class="sect-title"><b>开发者模式</b></div>
@@ -212,6 +215,7 @@ function renderGeneral() {
     <div class="field" id="diagBox"></div>`;
   renderDiagnostics();
   renderResources();
+  renderEmbedding();
 }
 
 function fmtSize(bytes) {
@@ -220,6 +224,61 @@ function fmtSize(bytes) {
   if (value < 1048576) return (value / 1024).toFixed(0) + ' KB';
   if (value < 1073741824) return (value / 1048576).toFixed(1) + ' MB';
   return (value / 1073741824).toFixed(2) + ' GB';
+}
+
+/* 嵌入模型：检索的"语言"由它决定。
+   换提供方/换模型/换分块都会让历史向量失效，所以要明确告诉用户"保存不等于生效"：
+   引擎在启动时读环境变量，进程不重启，配置就还是旧的。 */
+function renderEmbedding() {
+  const box = $('#embedBox');
+  if (!box) return;
+  const info = state.embedding;
+  if (!info) { box.innerHTML = '<div class="hintline">正在读取…</div>'; return; }
+
+  const provider = info.provider || 'native';
+  const providers = Array.isArray(info.providers) && info.providers.length ? info.providers : ['native', 'openai', 'ollama'];
+  const labels = { native: '本机（内置模型）', openai: 'OpenAI 兼容', ollama: 'Ollama' };
+  const test = state.embeddingTest;
+  const testLine = !test ? ''
+    : test.ok === false || test.error
+      ? `<div class="hintline" style="margin-top:8px;color:#f5a524;line-height:1.7">${esc(test.error || '检测未通过')}</div>`
+      : `<div class="hintline" style="margin-top:8px;line-height:1.7">
+           可达 ${test.reachable ? '是' : '否'} · 延迟 ${test.latencyMs} ms · 模型${test.modelPresent ? '已就绪' : '缺失'} · 密钥${test.keyPresent ? '已保存' : '未保存'}
+           ${test.cacheBytes ? ` · 占用 ${fmtSize(test.cacheBytes)}` : ''}
+         </div>`;
+
+  box.innerHTML = `
+    <div class="hintline" style="line-height:1.75">
+      决定文档被切成什么样、变成哪一组向量。${provider === 'native' ? '内置模型在本机运行，不需要密钥。' : '云端/局域网模型需要地址与密钥。'}
+      <br>换模型或换分块后，已有向量不再可比，需要重建索引（下一步才做）。
+    </div>
+    <div style="display:grid;grid-template-columns:132px minmax(0,1fr);gap:8px;margin-top:10px;align-items:center">
+      <label class="hintline" for="embedProvider">提供方</label>
+      <select class="input" id="embedProvider" aria-label="嵌入提供方">
+        ${providers.map(name => `<option value="${esc(name)}"${name === provider ? ' selected' : ''}>${esc(labels[name] || name)}</option>`).join('')}
+      </select>
+      <label class="hintline" for="embedModel">模型</label>
+      <input class="input" id="embedModel" value="${esc(info.model || '')}" spellcheck="false" aria-label="嵌入模型">
+      <label class="hintline" for="embedBaseUrl">地址</label>
+      <input class="input" id="embedBaseUrl" value="${esc(info.baseUrl || '')}" spellcheck="false" placeholder="本机模型留空；Ollama 填 http://127.0.0.1:11434" aria-label="嵌入地址">
+      <label class="hintline" for="embedKey">密钥</label>
+      <input class="input" id="embedKey" type="password" spellcheck="false" placeholder="${info.keyPresent ? '已保存（留空则不修改）' : '未保存'}" aria-label="嵌入密钥">
+      <label class="hintline" for="embedBatch">批量</label>
+      <input class="input" id="embedBatch" type="number" min="1" max="512" value="${Number(info.batchSize) || 32}" aria-label="批量大小">
+    </div>
+    <div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap">
+      <button class="btn tiny solid" data-action="embeddingSave">保存</button>
+      <button class="btn tiny" data-action="embeddingTest">检测</button>
+      ${info.keyPresent ? '<button class="btn tiny danger" data-action="embeddingClearKey">清除密钥</button>' : ''}
+      <span class="hintline">配置文件：${esc(info.configPath || '')}</span>
+    </div>
+    ${state.embeddingNeedsRestart
+      ? `<div style="margin-top:10px;padding:8px 10px;border:1px solid var(--line);border-radius:8px">
+           <div class="hintline" style="color:#f5a524">新配置要重启知识引擎才生效（引擎在启动时读取它）。</div>
+           <div style="margin-top:7px"><button class="btn tiny" data-action="embeddingRestart">重启知识引擎</button></div>
+         </div>`
+      : ''}
+    ${testLine}`;
 }
 
 /* 一个地方放两样大文件：IDE 包与嵌入模型。做一个测试环境时，
@@ -364,6 +423,28 @@ document.addEventListener('click', event => {
         post('settings.developer', { enabled: action.dataset.enabled === '1' });
         return;
       case 'openProxy': switchPage('proxy'); return;
+      case 'embeddingSave': {
+        const provider = ($('#embedProvider')?.value || 'native');
+        post('settings.embedding', {
+          provider,
+          model: ($('#embedModel')?.value || '').trim(),
+          baseUrl: ($('#embedBaseUrl')?.value || '').trim(),
+          key: ($('#embedKey')?.value || '').trim(),
+          batchSize: Number($('#embedBatch')?.value || 32),
+        });
+        return;
+      }
+      case 'embeddingClearKey':
+        post('settings.embedding', { provider: ($('#embedProvider')?.value || 'native'), clearKey: true });
+        return;
+      case 'embeddingTest':
+        state.embeddingTest = null;
+        renderEmbedding();
+        post('settings.embedding.test', { requestId: `emb-${Date.now().toString(36)}` });
+        return;
+      case 'embeddingRestart':
+        post('anything.restart');
+        return;
       case 'resourcesSave': {
         const input = $('#resourceInput');
         post('settings.resources', { root: input ? input.value.trim() : '' });

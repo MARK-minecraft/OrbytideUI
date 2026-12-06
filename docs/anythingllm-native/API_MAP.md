@@ -225,6 +225,10 @@ GET  /accepts                 支持的类型探测
 15. **纯向量检索曾要求聊天 Provider**：上游只为复用 `embedTextInput` 去构造聊天 Provider，桌面端没有云 Key 时 `/vector-search` 恒 500。已由 P-009 改为回退到嵌入引擎；调用方不必再为此准备聊天配置。
 16. **解析失败是 HTTP 500**：无法解析的文件返回 `500 + {error:"A processing error occurred."}`（没有任何 `documents`）。这是"文件级失败"，不是请求级错误；401/403/429 才是请求被拒。
 17. **`GET /documents` 与 `GET /documents?folder=X` 形状不同**：不带 folder 返回整棵树（`localFiles.items[]`，含 `custom-documents` 文件夹）；带 folder 返回扁平一页（`documents[]` + `totalCount` + `hasMore`）。搜索/排序/分页只能在宿主侧对整棵树做。
+18. **`EMBEDDING_ENGINE` 拼错不报错**：`getEmbeddingEngineSelection()` 的 `default:` 分支回退 native，未知值会静默改变向量空间。宿主必须归一化（`EmbeddingProviders.Normalize`），不能把用户输入原样传给上游。
+19. **同一份密钥被两处共用**：官方 `openai` 嵌入只认 `OPEN_AI_KEY`，而聊天也读它。带自定义地址时必须改走 `generic-openai` + `GENERIC_OPEN_AI_EMBEDDING_API_KEY`，否则清聊天密钥会同时废掉检索。
+20. **Ollama 两项都是硬性要求**：`EMBEDDING_BASE_PATH` 与 `EMBEDDING_MODEL_PREF` 缺一个，构造器直接抛错（表现为引擎在后台起不来）；空字符串同样算"已设置"，所以只能不写、不能写空。
+21. **环境变量只在启动时读**：换提供方必须重启引擎进程；"保存成功"不代表"已生效"，页面要显式提示。
 
 ## 6. OrbytideUI 当前已封装（类型化）
 
@@ -268,6 +272,9 @@ GET  /accepts                 支持的类型探测
 | `settings.resources` | ToHost/ToWeb | 无参读取；带 `root` 时保存（空串恢复默认）。回包：`root`/`defaultRoot`/`origin`/`writable`/`ideBytes`/`modelBytes` |
 | `settings.resources.open` | ToHost | 在资源管理器中打开资源目录 |
 | `settings.developer` | ToHost | `enabled`；`settings.state` 回包带 `developerMode` |
+| `settings.embedding` | ToHost/ToWeb | 无 `provider` 时读取；带 `provider` 时保存（可选 `key` / `clearKey`）。回包：`provider`/`providers[]`/`model`/`baseUrl`/`batchSize`/`topN`/`similarityThreshold`/`dimensions`/`keyPresent`/`configPath`/`needsRestart` |
+| `settings.embedding.test` | ToHost/ToWeb | 请求一次真实探测；回包 `settings.embedding.diagnostic`：`modelPresent`/`cacheBytes`/`keyPresent`/`reachable`/`latencyMs`/`error` |
+| `anything.restart` | ToHost | `stop` + 400 ms + `start`。换嵌入提供方后唯一能让新环境变量生效的路径 |
 
 ### 6.3 06 阶段新增客户端方法与 IPC 契约
 

@@ -2,6 +2,8 @@
 
 const PANEL_EVENTS = new Set([
   'settings.resources',
+  'settings.embedding',
+  'settings.embedding.diagnostic',
   'settings.state',
   'settings.saved',
   'settings.error',
@@ -52,6 +54,18 @@ function handlePanelEvent(type, payload) {
     case 'settings.resources':
       state.resources = payload;
       if (!$('#settingsScrim').hidden && !$('#paneGeneral').hidden) renderResources();
+      break;
+    case 'settings.embedding':
+      // 保存失败时宿主只回 ok=false + error，此时保留上一次的可用配置，别把界面清空。
+      if (payload.ok) state.embedding = payload;
+      else if (payload.error) showToast(payload.error);
+      if (payload.needsRestart) state.embeddingNeedsRestart = true;
+      else if (payload.ok) state.embeddingNeedsRestart = false;
+      if (!$('#settingsScrim').hidden && !$('#paneGeneral').hidden) renderEmbedding();
+      break;
+    case 'settings.embedding.diagnostic':
+      state.embeddingTest = payload;
+      if (!$('#settingsScrim').hidden && !$('#paneGeneral').hidden) renderEmbedding();
       break;
     case 'settings.state':
       state.providers = payload.providers || [];

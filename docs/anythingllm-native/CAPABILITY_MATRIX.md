@@ -30,6 +30,25 @@
 | 文档库布局 | 已修：不再继承 `.kb-body` 的 236px 栅格（此前任何宽度下左栏被压成 0，文字竖排）；1180/940 两级降级 | 已落地（真实渲染待用户复看） |
 | 引擎未就绪的文档库 | 已修：显示原因 + 重试/日志，不再摆读不到类型的导入表单 | 已落地 |
 
+## 07 交付状态（2026-12-06，第一半）
+
+嵌入提供方的配置面、密钥存储、诊断与重建判断已落地并通过 `tools/EmbeddingProbe`（47 项，真实 DPAPI、真实临时目录、真实 HTTP 探测）。`update-embeddings` 触发的实际重建与指纹回写**未接**，见下表。
+
+| 项 | 实测结果 | 状态 |
+|---|---|---|
+| 提供方选择 | native / openai / ollama / openai 兼容；未知值归一化为 native 并记日志 | 已落地 |
+| 密钥存储 | DPAPI（当前用户）→ `knowledge/embedding/keys/<provider>.bin`；无读密钥接口，日志不含明文（探针断言） | 已落地 |
+| 环境变量翻译 | 四组映射逐条核对上游源码（ADR-0013 表）；空值不写、不碰无关变量 | 已落地 |
+| 引擎接线 | `AnythingEngine.ApplyCommonEnvironment` 调用 `ApplyToEnvironment`；真实引擎启动不受影响（`KnowledgeE2E` 81 项仍全过） | 已落地 |
+| 设置页 | 提供方/模型/地址/密钥/批量、保存、检测（可达+延迟+模型+密钥）、清除密钥、`needsRestart` 提示与"重启知识引擎" | 已落地（真实渲染待复看） |
+| 指纹 | SHA-256(schema,provider,model,baseUrl,dimensions,chunkSize,chunkOverlap)，按 slug 落 `fingerprints.json`，原子写 | 已落地（未回写：没有调用点） |
+| 重建判断 | `ModelChanged` / `ChunkingChanged` / `VectorCountMismatch` / `Unknown` + None/Incremental/Full 计划与中文解释 | 已落地（计划未被执行） |
+| 诊断 | 模型是否在、缓存占用、密钥是否可用、地址可达与延迟；4 秒超时、不鉴权、不泄露密钥 | 已落地 |
+| 重建执行 | `UpdateEmbeddingsAsync` 已存在但未与指纹/计划串起来；"重建索引"按钮未做 | 未实现 |
+| 指纹回写 | `update-embeddings` 成功后 `Record()` 没有调用点 | 未实现 |
+| 分块参数 | `chunkSize`/`chunkOverlap` 属上游 env（`TEXT_SPLIT_*`），宿主配置面未接 | 未实现 |
+| vector-count 增长 | 未做端到端验证：需要一次真实重建 | 未验证 |
+
 ## 06 交付状态（2026-12-05）
 
 文档库、采集与任务中心已落地。真实引擎 E2E（`tools/KnowledgeE2E`）75 项、宿主侧规则探针（`tools/KnowledgeProbe`）118 项、页面契约（`tools/WebProbe[11][12]`）全部通过（06 交付时的计数；08 追加 6 + 16 项后为 81 / 134，见下节）：

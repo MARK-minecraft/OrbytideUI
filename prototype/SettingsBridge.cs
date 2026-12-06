@@ -583,4 +583,164 @@ public sealed partial class MainWindow
 
         return apiKey[..5] + new string('•', 8) + apiKey[^4..];
     }
+
+    // ---- 07：嵌入提供方 -------------------------------------------------------
+    //
+    // 这一块只做三件事：报告当前配置、保存配置（含密钥）、把"检测"变成一次真实探测。
+    // 生效点是引擎进程的环境变量（AnythingEngine.ApplyCommonEnvironment），所以改配置
+    // 后必须重启引擎；页面因此拿到 needsRestart，而不是让用户以为保存即生效。
+
+    private void SendEmbeddingState(string? requestId = null, bool needsRestart = false)
+    {
+        var registry = new EmbeddingRegistry(dataRoot);
+        var saved = registry.Load();
+        var profile = saved.ToProfile();
+        Send("settings.embedding", new
+        {
+            ok = true,
+            requestId,
+            providers = EmbeddingProviders.All.ToArray(),
+            provider = profile.Provider,
+            model = profile.Model,
+            baseUrl = profile.BaseUrl,
+            batchSize = profile.BatchSize,
+            topN = saved.TopN,
+            similarityThreshold = saved.SimilarityThreshold,
+            dimensions = profile.Dimensions,
+            keyPresent = registry.HasKey(profile.Provider),
+            configPath = EmbeddingRegistry.ConfigPath(dataRoot),
+            needsRestart,
+        });
+    }
+
+    private void SaveEmbedding(JsonElement message)
+    {
+        var requestId = GetString(message, "requestId");
+        try
+        {
+            var registry = new EmbeddingRegistry(dataRoot);
+            var current = registry.Load();
+            var provider = GetString(message, "provider");
+            var model = GetString(message, "model");
+            var baseUrl = GetString(message, "baseUrl");
+            var key = GetString(message, "key");
+
+            var next = current with
+            {
+                Provider = string.IsNullOrWhiteSpace(provider) ? current.Provider : provider,
+                Model = string.IsNullOrWhiteSpace(model) ? EmbeddingProviders.DefaultModelFor(provider) : model,
+                BaseUrl = baseUrl,
+                BatchSize = GetInt(message, "batchSize") ?? current.BatchSize,
+                TopN = GetInt(message, "topN") ?? current.TopN,
+                SimilarityThreshold = GetDouble(message, "similarityThreshold") ?? current.SimilarityThreshold,
+                Dimensions = GetInt(message, "dimensions"),
+            };
+
+            // ollama 的构造器对地址与模型都是硬性要求：缺一个引擎会在后台抛错，
+            // 那是最难排查的一种失败。这里在保存前就拦下来。
+            if (EmbeddingProviders.Normalize(next.Provider) == EmbeddingProviders.Ollama
+                && string.IsNullOrWhiteSpace(next.BaseUrl))
+            {
+                Send("settings.error", new { message = "Ollama 嵌入需要一个地址（通常是 http://127.0.0.1:11434）。" });
+                return;
+            }
+
+            registry.Save(next);
+
+            if (GetBool(message, "clearKey"))
+            {
+                registry.ClearKey(next.Provider);
+            }
+            else if (!string.IsNullOrWhiteSpace(key))
+            {
+                registry.SaveKey(next.Provider, key);
+            }
+
+            var running = anything.IsRunning;
+            Send("settings.saved", new
+            {
+                message = running
+                    ? "嵌入配置已保存。知识引擎正在运行，重启后新配置才生效。"
+                    : "嵌入配置已保存。下次启动知识引擎时生效。",
+            });
+            SendEmbeddingState(requestId, needsRestart: running);
+        }
+        catch (Exception exception)
+        {
+            Send("settings.embedding", new
+            {
+                ok = false,
+                requestId,
+                error = exception.Message,
+            });
+        }
+    }
+
+    private async Task TestEmbeddingAsync(string requestId)
+    {
+        try
+        {
+            var profile = new EmbeddingRegistry(dataRoot).CurrentProfile();
+            var result = await new EmbeddingDiagnostics(dataRoot).RunAsync(profile, CancellationToken.None);
+            Send("settings.embedding.diagnostic", new
+            {
+                ok = true,
+                requestId,
+                provider = result.Provider,
+                model = result.Model,
+                modelPresent = result.ModelPresent,
+                cacheBytes = result.CacheBytes,
+                keyPresent = result.KeyPresent,
+                reachable = result.Reachable,
+                latencyMs = result.LatencyMs,
+                error = result.Error,
+            });
+        }
+        catch (Exception exception)
+        {
+            // 诊断本身不该抛：给用户一句能照做的话，比堆栈有用。
+            Send("settings.embedding.diagnostic", new
+            {
+                ok = false,
+                requestId,
+                error = "检测未能完成：请确认数据目录可写后重试。",
+            });
+            PrototypeLog.Write($"嵌入检测失败（{exception.GetType().Name}）。");
+        }
+    }
+
+    /// <summary>
+    /// 换了提供方就必须让引擎重新读环境变量；stop + start 是唯一能改写子进程环境的办法，
+    /// 原地"热切换"会让一半向量在新空间、一半在旧空间。
+    /// </summary>
+    private async Task RestartAnythingAsync()
+    {
+        try
+        {
+            anything.Stop();
+            // 端口与子进程回收需要一点时间；立刻 start 会撞上还没释放的端口。
+            await Task.Delay(400);
+            var (ok, message) = await anything.StartAsync(CancellationToken.None);
+            if (!ok && !string.IsNullOrWhiteSpace(message))
+            {
+                Send("settings.error", new { message });
+            }
+        }
+        catch (Exception exception)
+        {
+            Send("settings.error", new { message = "重启知识引擎失败：" + exception.Message });
+        }
+    }
+
+    /// <summary>Reads an optional double; the similarity threshold is the only such field.</summary>
+    private static double? GetDouble(JsonElement element, string propertyName)
+    {
+        if (element.ValueKind != JsonValueKind.Object) return null;
+        if (!element.TryGetProperty(propertyName, out var property)) return null;
+        if (property.ValueKind == JsonValueKind.Number && property.TryGetDouble(out var value)) return value;
+        if (property.ValueKind == JsonValueKind.String
+            && double.TryParse(property.GetString(), System.Globalization.NumberStyles.Float,
+                System.Globalization.CultureInfo.InvariantCulture, out var parsed)) return parsed;
+        return null;
+    }
 }

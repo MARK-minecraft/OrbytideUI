@@ -89,8 +89,16 @@ public sealed partial class MainWindow : System.Windows.Window
         workspaceFiles = new WorkspaceFileService(workspace.Root);
         ide = new IdeServer(dataRoot, workspace.Root);
         ide.StateChanged += () => Post("ide.state", ide.StatusPayload());
+        // The engine appends `knowledge/` to everything it owns (RuntimeDir, StorageDir,
+        // CollectorHotDir), exactly like DocumentIndex and IngestionJobStore do, so it takes
+        // the user data root. Handing it KnowledgeRoot() buried the whole tree one level
+        // deeper (knowledge\knowledge\…) and moved the model cache to a folder the resource
+        // helper never looks at, so the settings page and the engine disagreed about where
+        // the models live. KnowledgeRoot() still runs: it performs the one-time migration of
+        // the pre-2026-11 anythingllm/ layout.
+        _ = KnowledgeRoot(dataRoot);
         anything = new AnythingManager(
-            KnowledgeRoot(dataRoot),
+            dataRoot,
             FindAnythingServiceRoot());
         // Import jobs outlive the window: they are written next to the other user data and
         // read back on the next launch, so a job interrupted by a restart is visible as such.

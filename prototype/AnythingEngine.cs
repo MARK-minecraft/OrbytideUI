@@ -552,6 +552,11 @@ internal sealed class AnythingEngine : IDisposable
         {
             psi.Environment["EMBEDDING_MODEL_HOST"] = EmbeddingModelHost;
         }
+        // 07: whatever the user picked in the embedding block becomes engine env — provider,
+        // model, base path and the key that belongs to that provider. The registry writes
+        // nothing when the config is still the default, because upstream then needs no extra
+        // variables at all. Keys travel only through this dictionary, never argv or logs.
+        new EmbeddingRegistry(dataRoot).ApplyToEnvironment(psi.Environment);
         psi.Environment["JWT_SECRET"] = EnsureSecret("jwt", 64);
         psi.Environment["SIG_KEY"] = EnsureSecret("sigkey", 32);
         psi.Environment["SIG_SALT"] = EnsureSecret("sigsalt", 32);

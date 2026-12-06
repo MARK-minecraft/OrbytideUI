@@ -25,6 +25,8 @@
     <Compile Include="..\..\prototype\DocumentPreview.cs" Link="DocumentPreview.cs" />
     <Compile Include="..\..\prototype\ConcurrencyGate.cs" Link="ConcurrencyGate.cs" />
     <Compile Include="..\..\prototype\DataRoot.cs" Link="DataRoot.cs" />
+    <!-- The engine translates the embedding settings into child env, so 07 compiles in here. -->
+    <Compile Include="..\..\prototype\EmbeddingRegistry.cs" Link="EmbeddingRegistry.cs" />
     <!-- The shared resource root: the model must be reused, not re-downloaded per run. -->
     <Compile Include="..\..\prototype\ResourceRoot.cs" Link="ResourceRoot.cs" />
     <!-- The retrieval prompt: what the model actually receives from a real search. -->

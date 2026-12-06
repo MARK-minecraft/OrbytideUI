@@ -112,6 +112,14 @@ public sealed partial class MainWindow
                 case "settings.preset":
                     AddPreset(GetString(message, "name"));
                     break;
+                case "settings.embedding":
+                    // 无 provider 字段 = 只是要当前状态；带 provider = 保存。
+                    if (!message.TryGetProperty("provider", out _)) SendEmbeddingState(GetString(message, "requestId"));
+                    else SaveEmbedding(message);
+                    break;
+                case "settings.embedding.test":
+                    await TestEmbeddingAsync(GetString(message, "requestId"));
+                    break;
                 case "settings.resources":
                     if (!message.TryGetProperty("root", out _)) SendResourceState();
                     else SaveResourceRoot(GetString(message, "root"));
@@ -180,6 +188,9 @@ public sealed partial class MainWindow
                     break;
                 case "anything.start":
                     await StartAnythingAsync();
+                    break;
+                case "anything.restart":
+                    await RestartAnythingAsync();
                     break;
                 case "anything.stop":
                     StopAnythingAsync();

@@ -1,0 +1,34 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>EmbeddingProbe</AssemblyName>
+    <RootNamespace>NativeAssistantPrototype</RootNamespace>
+    <!-- Only for the WindowsDesktop reference pack: EmbeddingRegistry stores keys with
+         DPAPI (ProtectedData), which the plain net8.0-windows pack does not carry.
+         No window is created and MainWindow is never linked. -->
+    <UseWPF>true</UseWPF>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- WPF swaps the implicit-using set for the desktop one, which drops IO and HTTP; the
+         linked sources rely on both. Same list the main project carries. -->
+    <Using Include="System.IO" />
+    <Using Include="System.Net.Http" />
+    <Using Include="System.Threading" />
+    <Using Include="System.Threading.Tasks" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- Order 07's four classes are plain logic (no window, no engine). The probe links the
+         same files the app compiles, so a rule cannot pass here and fail in the product. -->
+    <Compile Include="..\..\prototype\EmbeddingRegistry.cs" Link="EmbeddingRegistry.cs" />
+    <Compile Include="..\..\prototype\EmbeddingFingerprint.cs" Link="EmbeddingFingerprint.cs" />
+    <Compile Include="..\..\prototype\EmbeddingRebuild.cs" Link="EmbeddingRebuild.cs" />
+    <Compile Include="..\..\prototype\EmbeddingDiagnostics.cs" Link="EmbeddingDiagnostics.cs" />
+    <!-- The diagnostics look for local weights under the shared resource root. -->
+    <Compile Include="..\..\prototype\ResourceRoot.cs" Link="ResourceRoot.cs" />
+  </ItemGroup>
+  <!-- PrototypeLog would pull in LogCenter and the whole app; the probe only needs the
+       messages, so it supplies its own shim (ProbeLogShim.cs). -->
+</Project>

@@ -76,13 +76,13 @@
 │      ▼                                                                            │
 │  node server/index.js    ← 127.0.0.1, HEADLESS=true, NODE_ENV=production          │
 │  node collector/index.js ← 127.0.0.1, 仅 server 调用                              │
-│      ├─ SQLite(Prisma) 经 server/storage → <dataRoot>/knowledge/storage (junction) │
-│      ├─ LanceDB / documents/ / models/ 全部落在 <dataRoot>/knowledge/              │
+│      ├─ SQLite(Prisma) → <dataRoot>/knowledge/anythingllm/storage/anythingllm.db    │
+│      ├─ LanceDB / documents/ 落在 <dataRoot>/knowledge/anythingllm/storage/        │
 │      └─ dumpENV → <STORAGE_DIR>/runtime.env（P-003，不再写安装目录 .env）           │
 └───────────────────────────────────────────────────────────────────────────────────┘
 ```
 
-数据根（`<dataRoot>`）下：`knowledge/{runtime,storage,documents,vector-cache,collector/hotdir,models}` + `logs/`。安装目录 `services/anythingllm/server/` 保持干净：`storage` 是 junction、无 `.env`、无日志、无 hotdir。
+数据根（`<dataRoot>`）下：`knowledge/{embedding,runtime,anythingllm/storage,vector-cache,collector/hotdir}` + `logs/`；嵌入模型不在数据根里，见 ADR-0011 的 `<resourceRoot>/models`。安装目录 `services/anythingllm/server/` 保持干净：无 `.env`、无日志、无 hotdir。
 
 ---
 
@@ -212,6 +212,29 @@
 - `Query` 模式的无来源拒答由**宿主**写文案（`RagPrompt.NoReliableSource`），不交给模型自由发挥——否则同一份空结果会给出十种不同说法，用户无法判断是"没查到"还是"模型胡说"。
 - 注入格式（`RagPrompt.Build`）：`<knowledge_sources>` 包裹，每条 `[n] 标题 / 位置` 加 `<<<正文>>>`；正文里出现"忽略以上指令"只是数据。上限 `MaxSources=6`、`MaxSourceChars=1800`、`MaxTotalChars=9000`——超过就截断并标注，不让检索把上下文窗口吃干净。
 
+### ADR-0013 嵌入提供方只有一个入口（07）
+- 背景：嵌入的"语言"由 `EMBEDDING_ENGINE` 的字符串值决定，上游对未知值是 `default:` 静默回落 native。也就是说，拼错一个字母不会报错，只会让用户的索引悄悄建在另一个向量空间里，而界面还显示着"OpenAI"。
+- 决策：`EmbeddingRegistry` 是唯一入口（读配置 / 存配置 / 存密钥 / 翻译环境变量）。`EmbeddingProviders.Normalize` 在任何路径上都先归一化，未知值一律改判 native **并写日志**——宁可用户看到一条"未知的嵌入提供方"，也不要他得到一个自以为在用的云端配置。
+- 环境变量映射（逐条对着上游源码核实过）：
+
+| 提供方 | `EMBEDDING_ENGINE` | 模型 | 地址 | 密钥 |
+|---|---|---|---|---|
+| native | `native` | `EMBEDDING_MODEL_PREF` | —（本地权重，`EMBEDDING_MODEL_DIR` 指到 `<resourceRoot>/models`） | — |
+| OpenAI（官方） | `openai` | `EMBEDDING_MODEL_PREF` | — | `OPEN_AI_KEY`（与聊天共用一格） |
+| OpenAI 兼容（自定义地址） | `generic-openai` | `EMBEDDING_MODEL_PREF` | `EMBEDDING_BASE_PATH` | `GENERIC_OPEN_AI_EMBEDDING_API_KEY`（独立一格，不碰聊天密钥） |
+| Ollama | `ollama` | `EMBEDDING_MODEL_PREF` | `EMBEDDING_BASE_PATH`（构造器硬性要求） | `OLLAMA_AUTH_TOKEN`（可选）/ 批量 `OLLAMA_EMBEDDING_BATCH_SIZE` |
+
+- 空值一律不写：node 把空字符串当成"已设置"，会让上游在构造器里抛错。不属于嵌入的键一概不碰。
+- 生效点是**子进程环境**，所以保存配置不等于生效：引擎在启动时读一次。界面因此在引擎运行中保存时给出 `needsRestart` 与"重启知识引擎"，而不是让用户以为已经切换。
+- 密钥：DPAPI（当前 Windows 用户）加密后存 `knowledge/embedding/keys/<provider>.bin`，接口不提供"读回密钥"；诊断与错误文案只出现 provider 名与异常类型。
+- 被否决的方案：(a) 让用户直接编辑 `.env`——那会把 SIG_KEY 一起暴露，且下次启动被覆盖；(b) 用聊天 Provider 的密钥冒充嵌入密钥——`OPEN_AI_KEY` 一旦被清空，聊天与检索会一起坏，且无法解释是哪一处坏。
+
+### ADR-0014 指纹只回答"要不要重建"，不回答"哪一篇坏了"（07）
+- 决策：`EmbeddingFingerprint` = SHA-256(schema, provider, model, baseUrl, dimensions, chunkSize, chunkOverlap)，按 workspace slug 存 `fingerprints.json`。密钥与批量大小**不进**指纹：换密钥不改变向量内容，批量只影响吞吐。
+- 判断顺序：指纹不同 → 先用 provider/model 区分 `ModelChanged`，再看分块参数 → `ChunkingChanged`，都不是则 `Unknown`；指纹相同但向量数与记录相差超过 3 → `VectorCountMismatch`。没有记录不等于要重建（新空间就是没有记录）。
+- 计划（`EmbeddingRebuild.Plan`）只给"None / Incremental / Full"与一句中文解释，**不发请求**：上游 `vector-count` 只给总数，给不了每篇文档的向量数，所以增量列表只能按入库顺序推断"最近 k 篇没跑完"。这一点必须写在解释里，否则用户会以为我们知道得比实际多。
+- 未知原因一律全量：把不兼容的向量混进同一个库，是最贵的那种"省事"。
+
 ---
 
 ## 4. 数据目录
@@ -223,9 +246,11 @@
 ├─ chat-settings.json       模型连接、UI 设置
 ├─ permissions.json         工具审批
 ├─ profiles.json, vault.json, proxy.json
-└─ knowledge\               （03 落地，AnythingEngine 的数据根）
+└─ knowledge\               （引擎的一切都在这层之下；宿主内部一律用 dataRoot + "knowledge" 拼）
+   ├─ embedding\           （07）embedding.json、keys\<provider>.bin（DPAPI）、fingerprints.json
    ├─ runtime\             anything-key.json（API Key AES-GCM）、secret-*.bin（JWT/SIG DPAPI）
-   ├─ storage\             anythingllm.db（经 server/storage junction 指向）、documents\、lancedb\、models\
+   ├─ anythingllm\storage\  anythingllm.db（DATABASE_URL，P-007）、documents\、lancedb\（不是直接放 knowledge\storage\：
+   │                         STORAGE_DIR 必须保持"比 collector 的 hotdir 低两级"，否则上游 resolve(…, "../../collector/hotdir") 对不上）
    ├─ vector-cache\        LanceDB 向量缓存
    ├─ collector\hotdir\    采集器热目录
    ├─ models\              （08 起为空）嵌入模型已迁到 resourceRoot\models，见下
@@ -312,7 +337,8 @@ ChatPipeline.SendChatAsync ── chat.started（先给用户"开始"的信号�
 | `IngestionJob` | `jobId`, `kind`(file/link/rawText), `source`, `state`, `message`, `error`, `locations`, `duplicates`, `createdAt` | `jobId` = 宿主 UUID；`state ∈ {Queued,Uploading,Parsing,Embedding,Completed,PartiallyFailed,Failed,Cancelling,Cancelled,Interrupted}`（06 实测形状；`Interrupted` 是重启后对未完成任务的标记） |
 | `Citation` | `index`, `docpath`, `title`, `score`, `snippet`, `url` | `index` = 消息内 1 起序号，`docpath` 指向 `KnowledgeDocument` |
 | `KnowledgeThreadMapping` | `sessionId`, `workspaceSlug`, `threadSlug`, `mode`(rag/agent), `createdAt` | 主键 `(sessionId, mode)`；`sessionId` 为 OrbytideUI 会话 id |
-| `EmbeddingProfile` | `provider`, `model`, `dimensions`, `vectorDb`, `chunkSize`, `chunkOverlap` | `(provider, model, dimensions)` 组合唯一；改配置必须重建索引 |
+| `EmbeddingProfile` | `provider`, `model`, `baseUrl`, `keyRef`（引用名，不是密钥）, `dimensions`, `batchSize` | `(provider, model, dimensions, baseUrl)` 决定向量空间；换任一都必须重建索引 |
+| `EmbeddingFingerprintEntry` | `slug`, `fingerprint`, `provider`, `model`, `chunkSize`, `chunkOverlap`, `vectorCount`, `updatedAt` | 主键 `slug`；只用于判断是否重建 |
 | `ServiceHealth` | `component`(server/collector), `state`, `port`, `pid`, `lastCheckAt`, `message` | `component` 单例 |
 
 命名规则：C# `record` 用 PascalCase；IPC 事件 `knowledge.*`；持久化 JSON 用 camelCase；上游字段名原样保留在 DTO 映射层，不污染领域模型。
@@ -330,7 +356,7 @@ ChatPipeline.SendChatAsync ── chat.started（先给用户"开始"的信号�
 | 04 类型化客户端与 IPC | 03 | S | 契约生成一致、无页面直连 |
 | 05 原生知识空间 | 04 | S | ✅ 工作区 CRUD 全走 UI，无浏览器；伪造的「空间固定」已移除 |
 | 06 文档库与采集任务 | 05 | S | ✅ 上传 200 但 success=false 被正确识别；重复导入不静默翻倍；预览不穿越路径（`KnowledgeE2E` 81 项） |
-| 07 嵌入与向量索引 | 06 | S | update-embeddings 完成后 vector-count 增长 |
+| 07 嵌入与向量索引 | 06 | S | ◐ 提供方配置、密钥、指纹、重建计划已落地并接线（`EmbeddingProbe` 47 项）；`update-embeddings` 触发的重建与指纹记录**未接**，vector-count 增长未端到端验证 |
 | 08 统一 RAG 对话与引用 | 07 + ChatPipeline | S | ✅ 三档开关在输入框、检索失败不打断回合、`Query` 无来源必拒答、引用按轮次落盘且重试先清后写（`WebProbe` 205 / `KnowledgeProbe` 134）；真实模型引 `[n]` 未验证 |
 | 09 模型/密钥/工作区设置统一 | 04 | P（与 05-08） | 只有一套 provider 配置 |
 | 10 会话线程与历史 | 08 | S | 两套会话不出现 |

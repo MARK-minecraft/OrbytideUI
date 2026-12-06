@@ -14,6 +14,7 @@
       AnythingRuntimeProbe  the engine lifecycle, ports, health and data root
       AnythingClientProbe   the typed AnythingLLM client against a stub transport
       KnowledgeProbe        the document library: hashing, duplicates, preview, job store, gate
+      EmbeddingProbe        provider config, DPAPI keys, fingerprints, rebuild plan, diagnostics
       KnowledgeE2E          the real engine: import, embed, search, duplicates, deletion
 
     The last one starts node and needs an embedding model. It reports SKIP (exit 0) when the
@@ -37,11 +38,22 @@ $ErrorActionPreference = 'Stop'
 $tools = $PSScriptRoot
 $desktop = Split-Path -Parent $tools
 
+# 探针把结果写进管道时用的是 UTF-8；PowerShell 5.1 默认按控制台代码页（这里是 GBK）解码，
+# 中文断言就会变成乱码。英文断言不受影响，所以统一按 UTF-8 解码是安全的那一侧。
+try { [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch { }
+
 # The IDE bundle and the embedding model live in one shared folder (see prototype/ResourceRoot.cs).
 # Pointing the run at it is what makes the real E2E start without downloading 23 MB every time.
 $sharedResources = Join-Path $desktop 'resources'
 if ((Test-Path $sharedResources) -and -not $env:ORBYTIDE_RESOURCE_ROOT) {
     $env:ORBYTIDE_RESOURCE_ROOT = $sharedResources
+}
+
+# EmbeddingProbe would otherwise write under %TEMP%, which is denied for processes started by
+# automation (and for some restricted-token launches). Each run still gets its own leaf folder
+# inside this root, so a leftover from an earlier run cannot change a result.
+if (-not $env:ORDER07_PROBE_ROOT) {
+    $env:ORDER07_PROBE_ROOT = Join-Path $tools 'EmbeddingProbe\probe-root'
 }
 
 $steps = @(
@@ -55,6 +67,7 @@ $steps = @(
     @{ Name = 'AnythingRuntimeProbe'; Kind = 'dotnet'; Dir = 'AnythingRuntimeProbe'; Args = @('run', '--nologo', '-v', 'q') }
     @{ Name = 'AnythingClientProbe'; Kind = 'dotnet'; Dir = 'AnythingClientProbe'; Args = @('run', '--nologo', '-v', 'q') }
     @{ Name = 'KnowledgeProbe'; Kind = 'dotnet'; Dir = 'KnowledgeProbe'; Args = @('run', '--nologo', '-v', 'q') }
+    @{ Name = 'EmbeddingProbe'; Kind = 'dotnet'; Dir = 'EmbeddingProbe'; Args = @('run', '--nologo', '-v', 'q') }
     # The only test that starts the real engine and imports real files. It reports SKIP and
     # exits 0 when the vendored engine has not been prepared or when no embedding model can be
     # reached, so it is safe in the default run; set ORBYTIDE_EMBEDDING_MODEL_HOST to a mirror

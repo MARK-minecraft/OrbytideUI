@@ -11,6 +11,9 @@
     <Compile Include="..\..\prototype\AnythingRuntime.cs" Link="AnythingRuntime.cs" />
     <Compile Include="..\..\prototype\AnythingEngine.cs" Link="AnythingEngine.cs" />
     <Compile Include="..\..\prototype\ResourceRoot.cs" Link="ResourceRoot.cs" />
+    <!-- The engine now translates the embedding settings into child-process environment
+         variables, so the registry compiles in here too. -->
+    <Compile Include="..\..\prototype\EmbeddingRegistry.cs" Link="EmbeddingRegistry.cs" />
     <Compile Include="..\..\prototype\AnythingManager.cs" Link="AnythingManager.cs" />
     <Compile Include="..\..\prototype\AnythingClient.cs" Link="AnythingClient.cs" />
     <Compile Include="..\..\prototype\SseDecoder.cs" Link="SseDecoder.cs" />

@@ -68,6 +68,8 @@ export type HostEvent =
   | "proxy.saved"
   | "proxy.state"
   | "proxy.state.changed"
+  | "settings.embedding"
+  | "settings.embedding.diagnostic"
   | "settings.error"
   | "settings.resources"
   | "settings.saved"
@@ -101,6 +103,7 @@ export type HostCommand =
   | "anything.jobs.clear"
   | "anything.jobs.list"
   | "anything.jobs.retry"
+  | "anything.restart"
   | "anything.search"
   | "anything.start"
   | "anything.state"
@@ -160,6 +163,8 @@ export type HostCommand =
   | "ready"
   | "settings.delete"
   | "settings.developer"
+  | "settings.embedding"
+  | "settings.embedding.test"
   | "settings.open"
   | "settings.preset"
   | "settings.resources"
@@ -241,6 +246,8 @@ export interface HostPayloads {
   "proxy.saved": { message?: unknown; };
   "proxy.state": { added?: unknown; available?: unknown; config?: unknown; delays?: unknown; message?: unknown; skipped?: unknown; status?: unknown; };
   "proxy.state.changed": { available?: unknown; clashPort?: unknown; downTotal?: unknown; elevated?: unknown; installed?: unknown; lastError?: unknown; mixedPort?: unknown; mode?: unknown; pid?: unknown; restarts?: unknown; running?: unknown; selectedTag?: unknown; upTotal?: unknown; version?: unknown; };
+  "settings.embedding": { baseUrl?: unknown; batchSize?: unknown; configPath?: unknown; dimensions?: unknown; error?: unknown; keyPresent?: unknown; model?: unknown; needsRestart?: unknown; ok?: unknown; provider?: unknown; providers?: unknown; requestId?: unknown; similarityThreshold?: unknown; topN?: unknown; };
+  "settings.embedding.diagnostic": { cacheBytes?: unknown; error?: unknown; keyPresent?: unknown; latencyMs?: unknown; model?: unknown; modelPresent?: unknown; ok?: unknown; provider?: unknown; reachable?: unknown; requestId?: unknown; };
   "settings.error": { message?: unknown; };
   "settings.resources": { defaultRoot?: unknown; error?: unknown; ideBytes?: unknown; modelBytes?: unknown; ok?: unknown; origin?: unknown; requestId?: unknown; root?: unknown; writable?: unknown; };
   "settings.saved": { editId?: unknown; message?: unknown; };
@@ -275,6 +282,7 @@ export interface CommandPayloads {
   "anything.jobs.clear": { requestId?: unknown; };
   "anything.jobs.list": { requestId?: unknown; };
   "anything.jobs.retry": { jobId?: unknown; requestId?: unknown; };
+  "anything.restart": Record<string, unknown>;
   "anything.search": { workspace?: unknown; query?: unknown; requestId?: unknown; };
   "anything.start": Record<string, unknown>;
   "anything.state": Record<string, unknown>;
@@ -334,6 +342,8 @@ export interface CommandPayloads {
   "ready": Record<string, unknown>;
   "settings.delete": { id?: unknown; };
   "settings.developer": { enabled?: unknown; };
+  "settings.embedding": { baseUrl?: unknown; batchSize?: unknown; clearKey?: unknown; dimensions?: unknown; key?: unknown; model?: unknown; provider?: unknown; requestId?: unknown; similarityThreshold?: unknown; topN?: unknown; };
+  "settings.embedding.test": { requestId?: unknown; };
   "settings.open": Record<string, unknown>;
   "settings.preset": { name?: unknown; };
   "settings.resources": { requestId?: unknown; root?: unknown; };

@@ -8,6 +8,11 @@ const state = { providers: [], selectedConnectionId: '', selectedModelId: '', lo
 
 /* 开发者模式：只显示宿主本来就在算的数字（速率、token、模型地址、相关度、注入内容）。
    默认关闭——用户要的是答案，不是产出答案的仪表盘。 */
+// 07：嵌入提供方。null 表示还没读到（设置页会先显示"正在读取…"）。
+state.embedding = null;
+state.embeddingTest = null;
+state.embeddingNeedsRestart = false;
+
 function applyDeveloperMode(on) {
   state.developerMode = !!on;
   document.body.dataset.developer = on ? '1' : '0';

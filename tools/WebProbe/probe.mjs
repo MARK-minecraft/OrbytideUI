@@ -905,6 +905,59 @@ check('engine ready: search, sort and folder filters are present',
   !!docPane().querySelector('#kbDocSearch') && !!docPane().querySelector('#kbDocSort') && !!docPane().querySelector('#kbDocFolder'));
 check('engine ready: the pager is present', !!docPane().querySelector('#kbPrevPage') && !!docPane().querySelector('#kbNextPage'));
 
+
+console.log('\n[15] the embedding block (Order 07)');
+
+const embSent = [];
+window.chrome.webview.postMessage = message => embSent.push(message);
+window.renderGeneral();
+check('the embedding section is rendered', general.textContent.includes('嵌入模型'));
+check('an unknown state says it is reading, not a blank form',
+  document.querySelector('#embedBox').textContent.includes('正在读取'));
+
+window.handlePanelEvent('settings.embedding', {
+  ok: true, providers: ['native', 'openai', 'ollama'], provider: 'ollama', model: 'nomic-embed-text',
+  baseUrl: 'http://127.0.0.1:11434', batchSize: 16, topN: 4, similarityThreshold: 0.25,
+  keyPresent: true, configPath: 'C:/data/knowledge/embedding/embedding.json', needsRestart: true
+});
+window.renderGeneral();
+const field = sel => document.querySelector(sel)?.value;
+// 读完状态才有表单：null 时是"正在读取"，此时断言字段存在只会得到一个假的否定。
+check('provider, model, address, key and batch fields exist',
+  ['#embedProvider', '#embedModel', '#embedBaseUrl', '#embedKey', '#embedBatch'].every(sel => !!document.querySelector(sel)));
+
+check('the saved provider is selected', field('#embedProvider') === 'ollama');
+check('the saved model is shown', field('#embedModel') === 'nomic-embed-text');
+check('the saved address is shown', field('#embedBaseUrl') === 'http://127.0.0.1:11434');
+check('the key is never pre-filled', field('#embedKey') === '');
+check('a saved key is announced in the placeholder', document.querySelector('#embedKey').placeholder.includes('已保存'));
+check('a saved key can be cleared', !!document.querySelector('[data-action="embeddingClearKey"]'));
+check('a change that needs a restart says so', document.querySelector('#embedBox').textContent.includes('重启知识引擎'));
+
+document.querySelector('[data-action="embeddingSave"]').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+const savedEnvelope = embSent.filter(m => m.type === 'settings.embedding').pop();
+// post() 把 payload 平铺在消息上（不是 payload 字段），与 [13] 的 send 一致。
+check('saving posts the provider', savedEnvelope?.provider === 'ollama', JSON.stringify(savedEnvelope));
+check('saving posts the address', savedEnvelope?.baseUrl === 'http://127.0.0.1:11434');
+check('saving never posts the pre-filled key', savedEnvelope?.key === '');
+check('saving posts the batch size as a number', savedEnvelope?.batchSize === 16);
+
+document.querySelector('[data-action="embeddingTest"]')?.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+check('testing asks the host to probe', !!embSent.filter(m => m.type === 'settings.embedding.test').pop());
+
+window.handlePanelEvent('settings.embedding.diagnostic', {
+  ok: true, provider: 'ollama', model: 'nomic-embed-text', modelPresent: true,
+  cacheBytes: 0, keyPresent: false, reachable: true, latencyMs: 12, error: null
+});
+window.renderGeneral();
+check('the result names reachability and latency', /可达 是/.test(document.querySelector('#embedBox').textContent)
+  && document.querySelector('#embedBox').textContent.includes('12 ms'));
+check('a missing key is stated plainly', document.querySelector('#embedBox').textContent.includes('密钥未保存'));
+
+document.querySelector('[data-action="embeddingRestart"]')?.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+check('restarting the engine is a host command, not a page reload',
+  !!embSent.filter(m => m.type === 'anything.restart').pop());
+
 console.log(failures === 0 ? '\nALL PASS' : `\n${failures} FAILED`);
 dom.window.close();
 process.exit(failures === 0 ? 0 : 1);

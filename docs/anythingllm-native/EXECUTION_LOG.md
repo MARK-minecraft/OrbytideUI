@@ -614,3 +614,52 @@ tools/run-tests.ps1       780 checks passed in 126.6s
 - 真实 WebView2 渲染仍只有用户截图为准：1180/940 两级降级的实际观感未在应用内确认。
 - `publish/stage08/node.exe` 是手工补进发布目录的；**发布脚本还没把它自动化**（20 阶段随安装器解决，当前先记录在案）。
 
+
+---
+
+## 07 嵌入提供方、密钥与重建判断（第一半）
+
+子 agent 的交付（`handoff/order-07`，6 个文件）已合并进主工程；合并时按上游源码逐条核对了环境变量名，并补上了它的两个缺口：**没有任何调用点**（等于死代码）与**目录语义含糊**。
+
+### 改动
+
+| 文件 | 性质 | 内容 |
+|---|---|---|
+| `prototype/EmbeddingRegistry.cs` | 新增（合并） | 提供方归一化、配置读写（原子）、DPAPI 密钥、`ApplyToEnvironment`；`IDictionary<string,string?>` 对齐 `ProcessStartInfo.Environment` |
+| `prototype/EmbeddingFingerprint.cs` | 新增（合并） | 指纹计算 + 按 slug 的 `fingerprints.json` + `NeedsRebuild` |
+| `prototype/EmbeddingRebuild.cs` | 新增（合并） | None/Incremental/Full 计划与中文解释（纯逻辑，不发请求） |
+| `prototype/EmbeddingDiagnostics.cs` | 新增（合并） | 模型/缓存/密钥/可达/延迟；4 秒探测、不鉴权 |
+| `prototype/AnythingEngine.cs` | 接线 | `ApplyCommonEnvironment` 调用 `ApplyToEnvironment`，嵌入配置真正变成子进程环境 |
+| `prototype/MainWindow.xaml.cs` | 修缺陷 | 引擎改为拿**用户数据根**（此前传 `KnowledgeRoot()`，导致所有路径多一层 `knowledge\knowledge\…`，且模型目录与设置页对不上） |
+| `prototype/SettingsBridge.cs` | 新增 | `SendEmbeddingState` / `SaveEmbedding` / `TestEmbeddingAsync` / `RestartAnythingAsync` |
+| `prototype/Ipc/Contracts.cs` | 新增 | `settings.embedding`（双向）、`settings.embedding.diagnostic`、`settings.embedding.test`、`anything.restart` |
+| `web/js/panels/settings.js` | 新增 | 嵌入模型区块：提供方/模型/地址/密钥/批量、保存、检测、清除密钥、`needsRestart` + 重启 |
+| `web/js/panels/messages.js` | 接线 | `settings.embedding` / `.diagnostic` 两个事件 |
+| `tools/EmbeddingProbe/` | 新增 | 47 项，链接主工程同一份源码 |
+| `tools/run-tests.ps1` | 新增 | 注册 EmbeddingProbe；为它指定可写根；统一按 UTF-8 解码子进程输出 |
+
+### 合并时改掉的真问题
+
+1. **合进来就是死代码**。四个类没有任何调用点：配置不进引擎、设置页看不见、指纹没人写。07 的"配置面"必须落在 `ApplyCommonEnvironment` 上，否则用户改了什么都不会发生。已接线，并用 `KnowledgeE2E` 的 81 项证明"注入后引擎照常启动"。
+2. **`dataRoot` 被当成两种东西**。`AnythingEngine` 内部一律 `dataRoot + "knowledge"`（RuntimeDir/StorageDir/CollectorHotDir），而 `MainWindow` 传的是 `<dataRoot>/knowledge`，于是真实路径变成 `knowledge\knowledge\…`；更糟的是 `ModelsDir = ResourceRoot.Models(dataRoot)` 因此指向 `<dataRoot>/knowledge/resources`，与设置页显示的 `<dataRoot>/resources` **不是同一个目录**——设置页会对着一个空文件夹说"模型 0 B"。改为传用户数据根。
+3. **探针结果受残留影响**。原实现固定用 `%TEMP%\order-07-selftest`，上一次运行留下的 `fingerprints.json` 会让"损坏 JSON 应记日志"这类断言变成假绿/假红。改为每运行一个 `run-<8位>` 叶子目录。
+4. **`EMBEDDING_ENGINE` 拼错静默回落 native**（上游 `default:` 分支）。合并时刻意保留了子 agent 的归一化，并在文档里把它写成陷阱，而不是"容错"。
+5. **探针有中文断言但控制台按 GBK 解码**，`run-tests` 里全是乱码。断言标签统一改成英文（与其它 11 个探针一致），并把 `run-tests` 的输出解码固定成 UTF-8，避免下一个中文探针再踩。
+
+### 真实命令与结果
+
+```
+dotnet build -c Debug                              0 警告 0 错误
+tools/IpcGen --check                               77 events / 95 commands，已同步
+tools/run-tests.ps1                                845 checks passed in 60.1s
+                                                   （EmbeddingProbe 47，WebProbe 237）
+cd tools/KnowledgeE2E && ORBYTIDE_RESOURCE_ROOT=…  81 项全过（真实引擎 + 真实嵌入）
+```
+
+### 未完成（第二半）
+
+- **重建没有执行**：`UpdateEmbeddingsAsync` 已存在，但"计划 → 调用 → 回写指纹"这条链没接，界面也没有"重建索引"按钮。07 的门禁（`update-embeddings` 后 vector-count 增长）因此**没有端到端证据**。
+- **指纹没有回写点**：`Record()` 目前无人调用；`fingerprints.json` 会一直是空的。
+- **分块参数未接**（`TEXT_SPLIT_CHUNK_SIZE` / `TEXT_SPLIT_CHUNK_OVERLAP`），指纹里的 chunk 两列现在恒为默认值。
+- 设置页的嵌入区块只有 jsdom 结构断言，真实 WebView2 观感未复看。
+
