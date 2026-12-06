@@ -11,6 +11,17 @@ namespace NativeAssistantPrototype;
 public sealed partial class MainWindow
 {
     /// <summary>
+    /// Appended to the agent system prompt in search mode. It exists because a model's default
+    /// instinct is to read a plausible path rather than look for the real one.
+    /// </summary>
+    private const string SearchModePrompt = "\n\n## SEARCH MODE (highest priority)\n" +
+        "If you do not know where the code is, SEARCH FIRST — never blindly call read_file. " +
+        "Use list_dir to map the tree and grep_search (regex) to locate symbols, strings and files. " +
+        "Search repeatedly with refined patterns until you have evidence; do not guess paths. " +
+        "Prefer several cheap searches over one huge read. Cite file:line for every claim. " +
+        "If a search returns nothing, change the pattern or directory instead of repeating it.";
+
+    /// <summary>
     /// One automatic retry of an answer that came back empty. Refused when the first attempt
     /// already ran a tool successfully: retrying would repeat the side effect.
     /// </summary>
