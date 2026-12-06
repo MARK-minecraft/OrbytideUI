@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Windows;
@@ -75,6 +76,83 @@ public sealed partial class MainWindow
         {
             PrototypeLog.Write($"Placing the window failed: {exception.Message}");
         }
+    }
+
+    private int closingStarted;
+
+    /// <summary>
+    /// 关窗口必须真的关掉。默认的 WPF 行为会让进程等 WebView2 与本地引擎自己收尾，
+    /// 实测点一次关闭之后窗口消失、进程却还有十来秒还在（再双击图标只会被单实例拦下，
+    /// 看起来就是"关窗口不管用"）。这里明确做三件事：取消在跑的生成、停掉引擎与工作区、
+    /// 给整个收尾一个 2.5 秒的预算，超出就结束进程。
+    /// </summary>
+    protected override void OnClosing(CancelEventArgs args)
+    {
+        if (Interlocked.Exchange(ref closingStarted, 1) != 0)
+        {
+            base.OnClosing(args);
+            return;
+        }
+
+        PrototypeLog.Write("Window closing");
+        try
+        {
+            generationCancellation?.Cancel();
+        }
+        catch (Exception exception)
+        {
+            PrototypeLog.Write($"Cancelling the running answer failed: {exception.Message}");
+        }
+
+        try
+        {
+            ide.Stop();
+        }
+        catch (Exception exception)
+        {
+            PrototypeLog.Write($"Stopping the code workspace failed: {exception.Message}");
+        }
+
+        try
+        {
+            anything.Stop();
+        }
+        catch (Exception exception)
+        {
+            PrototypeLog.Write($"Stopping the knowledge engine failed: {exception.Message}");
+        }
+
+        try
+        {
+            AssistantWebView.Dispose();
+            IdeWebView.Dispose();
+        }
+        catch (Exception exception)
+        {
+            PrototypeLog.Write($"Disposing WebView2 failed: {exception.Message}");
+        }
+
+        // A WebView2 teardown that never returns must not keep the process alive.
+        var watchdog = new Thread(() =>
+        {
+            Thread.Sleep(2500);
+            PrototypeLog.Write("Close budget exhausted; ending the process");
+            Environment.Exit(0);
+        })
+        {
+            IsBackground = true,
+            Name = "close-watchdog"
+        };
+        watchdog.Start();
+
+        base.OnClosing(args);
+    }
+
+    protected override void OnClosed(EventArgs args)
+    {
+        PrototypeLog.Write("Window closed");
+        base.OnClosed(args);
+        Application.Current.Shutdown();
     }
 
     /// <summary>Reports a handled UI exception without ending the session.</summary>

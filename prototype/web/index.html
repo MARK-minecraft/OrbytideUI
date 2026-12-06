@@ -57,8 +57,13 @@
       </section>
       <section class="thread" id="thread" hidden><div id="messages"></div><div class="summary" id="summary" hidden></div></section>
       <section class="trailpane" id="trailPane" hidden>
-        <div class="trail-head"><b>Agent 轨迹</b><div class="search"><span style="color:var(--fg3)">⌕</span><input id="trailFilter" placeholder="过滤工具名 / 参数 / 输出…"></div><div class="grow"></div><button class="btn tiny" id="trailClear">清空</button></div>
-        <div class="trail" id="trailList"><div class="hintline" style="padding:16px 2px">Agent / 搜索模式的工具调用与自我调用轨迹。</div></div>
+        <div class="trail-head">
+          <div class="trail-stats" id="trailStats"></div>
+          <div class="search"><span style="color:var(--fg3)">⌕</span><input id="trailFilter" placeholder="搜索步骤、工具名、输出…" aria-label="搜索轨迹"></div>
+          <div class="grow"></div>
+          <button class="btn tiny" id="trailClear" title="删除这一份对话的轨迹文件">清空</button>
+        </div>
+        <div class="trail" id="trailList"></div>
       </section>
       <div class="dock" id="dock" hidden><div id="dockSlot"></div><div class="meta">回答由所选模型生成，请核对重要内容。</div></div>
     </section>

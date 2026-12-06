@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>TrajectoryProbe</AssemblyName>
+    <RootNamespace>NativeAssistantPrototype</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <Using Include="System.IO" />
+    <Using Include="System.Text" />
+    <Using Include="System.Threading" />
+    <Using Include="System.Threading.Tasks" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- The probe compiles the same two files the app compiles: a rule cannot pass here and
+         behave differently in the product. -->
+    <Compile Include="..\..\prototype\Trajectory.cs" Link="Trajectory.cs" />
+    <Compile Include="..\..\prototype\SessionStore.cs" Link="SessionStore.cs" />
+  </ItemGroup>
+</Project>

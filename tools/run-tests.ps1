@@ -15,6 +15,7 @@
       AnythingClientProbe   the typed AnythingLLM client against a stub transport
       KnowledgeProbe        the document library: hashing, duplicates, preview, job store, gate
       EmbeddingProbe        provider config, DPAPI keys, fingerprints, rebuild plan, diagnostics
+      TrajectoryProbe       a turn's steps on disk: truncation, dedupe, 60-turn cap, cancel/error
       KnowledgeE2E          the real engine: import, embed, search, duplicates, deletion
 
     The last one starts node and needs an embedding model. It reports SKIP (exit 0) when the
@@ -68,6 +69,7 @@ $steps = @(
     @{ Name = 'AnythingClientProbe'; Kind = 'dotnet'; Dir = 'AnythingClientProbe'; Args = @('run', '--nologo', '-v', 'q') }
     @{ Name = 'KnowledgeProbe'; Kind = 'dotnet'; Dir = 'KnowledgeProbe'; Args = @('run', '--nologo', '-v', 'q') }
     @{ Name = 'EmbeddingProbe'; Kind = 'dotnet'; Dir = 'EmbeddingProbe'; Args = @('run', '--nologo', '-v', 'q') }
+    @{ Name = 'TrajectoryProbe'; Kind = 'dotnet'; Dir = 'TrajectoryProbe'; Args = @('run', '--nologo', '-v', 'q') }
     # The only test that starts the real engine and imports real files. It reports SKIP and
     # exits 0 when the vendored engine has not been prepared or when no embedding model can be
     # reached, so it is safe in the default run; set ORBYTIDE_EMBEDDING_MODEL_HOST to a mirror

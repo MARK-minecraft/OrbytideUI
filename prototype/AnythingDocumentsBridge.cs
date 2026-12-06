@@ -76,9 +76,10 @@ public sealed partial class MainWindow
         {
             var library = await anything.Client.ListDocumentsAsync(null, null, null, CancellationToken.None);
 
-            var folders = new List<object>();
+            var folderNames = new List<string>();
             var rows = new List<DocumentRow>();
-            FlattenLibrary(library.LocalFiles, folders, rows);
+            FlattenLibrary(library.LocalFiles, folderNames, rows);
+            var folders = FolderPayload(folderNames, rows);
 
             // The host's own index knows the original size and the file the user picked,
             // which the upstream does not record.
@@ -168,7 +169,7 @@ public sealed partial class MainWindow
     /// A file's location is <c>folder/name.json</c>, which is what the embedding and delete
     /// endpoints expect.
     /// </summary>
-    private static void FlattenLibrary(AnythingDtos.LibraryEntry? entry, List<object> folders, List<DocumentRow> rows)
+    private static void FlattenLibrary(AnythingDtos.LibraryEntry? entry, List<string> folders, List<DocumentRow> rows)
     {
         if (entry is null) return;
 
@@ -178,7 +179,7 @@ public sealed partial class MainWindow
             {
                 if (child.Type == "folder")
                 {
-                    folders.Add(new { name = child.Name });
+                    folders.Add(child.Name ?? string.Empty);
                     FlattenLibrary(child, folders, rows);
                 }
                 else
@@ -194,6 +195,26 @@ public sealed partial class MainWindow
         // The root is itself a file in the single-folder case.
         var rootName = entry.Name ?? string.Empty;
         rows.Add(BuildRow(entry, rootName, rootName, string.Empty));
+    }
+
+    /// <summary>
+    /// 文件夹要连"里面有几篇"一起给出。空文件夹以前在文档树里是看不见的，用户刚建完就觉得
+    /// 没建成；带上计数，0 篇也能明确写成"空文件夹"。
+    /// </summary>
+    private static List<object> FolderPayload(List<string> names, List<DocumentRow> rows)
+    {
+        var counts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        foreach (var row in rows)
+        {
+            var key = row.Folder ?? string.Empty;
+            counts[key] = counts.TryGetValue(key, out var current) ? current + 1 : 1;
+        }
+
+        return names.Select(name => (object)new
+        {
+            name,
+            count = counts.TryGetValue(name, out var count) ? count : 0
+        }).ToList();
     }
 
     private static DocumentRow BuildRow(AnythingDtos.LibraryEntry child, string name, string location, string folder) => new()
@@ -1258,9 +1279,10 @@ public sealed partial class MainWindow
         try
         {
             var library = await anything.Client.ListDocumentsAsync(null, null, null, CancellationToken.None);
-            var folders = new List<object>();
+            var folderNames = new List<string>();
             var rows = new List<DocumentRow>();
-            FlattenLibrary(library.LocalFiles, folders, rows);
+            FlattenLibrary(library.LocalFiles, folderNames, rows);
+            var folders = FolderPayload(folderNames, rows);
 
             var known = new Dictionary<string, DocumentIndexEntry>(StringComparer.OrdinalIgnoreCase);
             foreach (var entry in ingestion.Index.Entries)

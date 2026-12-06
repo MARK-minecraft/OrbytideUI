@@ -7,11 +7,15 @@ function submit(textarea) {
   const known = command && slashCommands.find(item => item.name === `/${command[1].toLowerCase()}`);
   if (known) { runSlashCommand(known.id, (command[2] || '').trim()); return; }
   if (requestId) {
-    // 取消不是终点：这条先排队，等宿主确认旧流已经停下，再自动发出去。
-    // 只发 cancel 不排队的话，用户得连点两次才知道「第一次只是停止」。
+    // 生成中再按发送有两种合理的期待：排队等它说完，或者打断它立刻说。
+    // 这是「通用设置 · 繁忙时的发送行为」，两种都不会把这条输入吞掉。
     queuedSendText = text;
-    post('chat.cancel', { requestId });
-    showToast('正在停止上一条，停止后自动发送');
+    if (state.prefs.busySend === 'interrupt') {
+      post('chat.cancel', { requestId });
+      showToast('正在停止上一条，停止后自动发送');
+    } else {
+      showToast('上一条还在生成，这条会在它结束后自动发出');
+    }
     return;
   }
   if (pendingAttachments.some(item => item.status === 'busy')) { showToast('附件还在上传，请稍等'); return; }
@@ -81,7 +85,10 @@ try {
 } catch { /* 隐私模式忽略 */ }
 $$('#pageTabs button').forEach(button => button.addEventListener('click', () => setPage(button.dataset.page, true)));
 $('#trailFilter').addEventListener('input', renderTrail);
-$('#trailClear').addEventListener('click', () => { trailReset(); showToast('轨迹已清空'); });
+$('#trailClear').addEventListener('click', () => {
+  if (!confirm('清空这一份对话的轨迹文件？对话本身不会被删除。')) return;
+  post('trajectory.clear', { requestId: `tr-${Date.now().toString(36)}` });
+});
 $('#exportChat').addEventListener('click', () => {
   if (app.dataset.state !== 'chat') { showToast('当前没有可导出的对话'); return; }
   showToast('请在弹出的另存为窗口中选择保存位置…');

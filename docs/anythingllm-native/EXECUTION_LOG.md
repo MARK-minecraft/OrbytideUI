@@ -765,3 +765,90 @@ tools/run-tests.ps1                  910 checks passed in 145.4s（WebProbe 272�
 
 - **原始触发条件没有被复现**：本机 agent 会话里启动 exe 时，第二个 WebView2（代码工作区）在 `EnsureCoreWebView2Async` 处不返回，页面永远不会加载，因此抓不到页面内证据（DevTools 端口能连、`Runtime.evaluate` 一律超时）。上面的结论来自"三条痕迹全无"的排除推理，不是现场复现。
 - 修复后**真实模型是否真能发出消息**仍未验证：需要用户点一次。若仍失败，新构建会把原因写进气泡与日志（`chat.send rejected` / `Web UI error`），下一轮就有确凿证据。
+
+---
+
+## 修复：关窗口不管用 / 知识库不会用；新增：通用设置与轨迹页（09 前置）
+
+日期：2026-12-06
+用户现场（同一轮反馈）：点关闭按钮窗口不消失；文档库「新建文件夹」建完看不到；不知道本机向量模型是哪来的；设置里没有 DeepSeek Harness 那套通用项；轨迹页要按它的结构嵌进应用。
+
+### 一、关窗口不管用
+
+先测，不猜：
+
+```
+Start-Process OrbytideUI.exe
+(Get-Process -Id $p.Id).Responding            → True
+$p.CloseMainWindow()                          → True（WM_CLOSE 已投递）
+6 秒后进程仍在；约 10 秒后才退出
+```
+
+日志给出了原因的方向：旧构建里 `WebView2 host initialized`（导航聊天页的那一行）**排在第二个
+WebView2 的 `EnsureCoreWebView2Async` 之后**。代码工作区的 WebView2 一旦慢或卡住，聊天页永远
+不导航——窗口在、内容是白的、点关闭也要等它。同一份日志里 `Assistant core ready` 之后十秒没有
+`WebView2 host initialized`，就是这条路径。
+
+| 改动 | 文件 |
+|---|---|
+| 聊天页导航提前到助理核心就绪之后，**立即**导航；代码工作区改为后台 `WarmIdeHostAsync`，失败只影响工作区（日志 + `ide.state` 提示），20 秒仍未起来则隐藏它的面板 | `MainWindow.WebHost.cs` |
+| `OnClosing` 显式收尾：取消在跑的生成、停工作区、停知识引擎、释放两个 WebView2，并给整个收尾 2.5 秒预算（超出 `Environment.Exit(0)`）；`OnClosed` 主动 `Shutdown()` | `MainWindow.Shell.cs` |
+| `ide.state` 契约补 `running` / `installing` / `progress`（页面本来就在读这三个字段） | `Ipc/Contracts.cs` |
+
+实测：同一台机器、同一份构建，`CloseMainWindow` 到进程退出 **0.2 秒**（此前 ≥6 秒，最长十余秒）。
+
+### 二、知识库的三个具体问题
+
+| 症状 | 根因 | 改动 |
+|---|---|---|
+| 新建文件夹看不到 | 文件夹只出现在一个下拉框里；空文件夹在文档列表里没有任何呈现 | 文档库上方新增文件夹卡片条：全部 / 每个文件夹（带篇数，0 篇写明"空文件夹"）/ ＋新建文件夹；点卡片进入该文件夹。宿主在 `folders` 里补 `count`（`FolderPayload`） |
+| 不知道向量模型哪来的 | 设置页只有 provider 名，知识库页面完全不提；native 权重路径从不出现 | 文档库顶部新增一行：提供方（内置/OpenAI/本机 Ollama）· 模型 · 来源 · **本机权重路径** · 权重是否已下载 · 「更换」。数据来自 `settings.embedding` 新增的 `modelPath` / `modelPresent` |
+| 普通用户不会用 | 空库只写"文档库还是空的" | 空态改写：说明知识库是什么、向量与 [1][2] 是什么、导入在本地完成，并给唯一动作「选择文件…」；按文件夹/搜索分别给对应的空态 |
+
+### 三、通用设置（对齐 DeepSeek Harness 的语义，不是照抄界面）
+
+新增 `state.prefs`（localStorage `orbytide-ui`，默认值集中在 `PREF_DEFAULTS`）：主题（浅色/深色/跟随系统）、字号 12–18px（仅会话正文）、工作步骤展示（详细/简洁/隐藏）、步骤收起时机（回答结束后/不收起）、收起后显示的回复（全部/仅最终）、繁忙时的发送行为（排队发送/打断并发送）、性能与用量（详细/简洁/隐藏）。每一项都接着真实行为：
+
+- 主题：`applyPrefs()` 写 `data-theme`；`auto` 由 `matchMedia('(prefers-color-scheme: light)')` 决定并监听系统变化。
+- 字号：写 CSS 变量 `--msg-font`，`.body` 用它。
+- 步骤展示 / 收起 / 回复：轨迹页渲染时真的过滤（隐藏工具行、只留 final 助手行、默认折叠）。
+- 繁忙时发送：`queue` 不打断，`chat.done` 到达后自动补发；`interrupt` 取消并在 `chat.cancelled` 后补发。两条路径都不丢输入。
+- 性能与用量：`body[data-perf]` 控制状态栏数字。
+- 版本：`settings.state` 新增 `version`（程序集信息版本）。
+
+### 四、轨迹页（原生，不是 fork）
+
+`deepseek-ai/deepseek-harness` 是 481 MB 的 Electron/TypeScript 应用，直接搬进来等于在同一窗口里再养一套 WebView2、主题和运行时；这一轮采用的是**按其信息结构原生重写**：宿主把每一轮落成 `sessions/<folder>/trace.json`，页面只渲染磁盘上的事实。
+
+| 层 | 内容 |
+|---|---|
+| `prototype/Trajectory.cs` | `TrajectoryStep`（system/user/context/assistant/tool）、`TrajectoryTurn`、`TrajectoryBuilder`（截断：系统 8k、上下文/参数 4k、工具输出 4k、助手 20k）、`TrajectoryStore`（原子写、按 requestId 去重、最多 60 轮、清空只删自己的文件） |
+| `prototype/ChatPipeline.Trace.cs` | `StartTrace` / `CompleteTrace` / `SendTrajectoryState`、`trajectory.get` / `trajectory.clear` |
+| `prototype/ChatPipeline.cs` | 接点：用户原文、附件、检索片段（每条一段上下文）、每轮助手文字（标 `Final`）、每次工具调用（耗时/成功/输出）、取消与失败原因；`chat.started` 之前的失败也留一轮 |
+| 页面 | 轨迹页改成按轮分组的 `<details>`：轮次头（模式/时长/调用数/token）+ 步骤行（系统/用户/上下文/助手/工具）；顶部统计条 + 搜索（命中即展开）+ 清空；进入页面先 `trajectory.get`，落盘后清掉页面的"进行中"临时事件 |
+
+许可：`prototype/licenses/deepseek-harness-LICENSE.txt`（MIT，Copyright (c) 2026 DeepSeek）随包分发；本程序**没有复制其源码**，只采用了公开可见的信息组织方式与设置项命名。
+
+### 五、顺手修掉的一个真缺陷
+
+出口白名单里 `DETAILS` 只允许 `open`，`class` 会被剥掉——`<details class="think">` 与新的轨turn
+卡片都因此失去样式，而 DOM 上完全看不出来。已放行 `DETAILS: class/open`、`SUMMARY: class`。
+
+### 六、基线命令与真实结果
+
+```
+dotnet build -c Debug / Release        0 警告 0 错误
+tools/IpcGen                           80 events / 99 commands，已同步
+tools/IpcProbe                         ALL PASS
+tools/WebProbe                         302 项（[18] 新增 26 项：设置项真的改变界面、字号/主题生效、
+                                       轨迹渲染/过滤/统计/清空/请求落盘、排队发送不丢输入）
+tools/TrajectoryProbe                  24 项（截断、final 标记、去重、60 轮上限、隔离、取消/失败、清空）
+tools/run-tests.ps1                    964 checks passed in 89.9s
+CloseMainWindow → 进程退出             0.2 s（修复前 ≥6 s）
+```
+
+### 七、未验证 / 未做
+
+- **真实渲染没有复看**：本会话里 WebView2 的调试目标 `url` 为空、`Runtime.evaluate` 一律超时（页面主线程不处理消息），所以截图与页面内证据都拿不到；上面的界面结论来自 jsdom 断言与代码路径，真实长相需要你打开 exe 确认。
+- **没有做源码级 fork**：481 MB Electron 工程整体并入会改写 15 阶段的原生 UI 设计系统，需要单独决策。本轮只native重写了「通用设置」与「轨迹」两个面。
+- 语言（仅中文）、更新渠道（本构建无自动更新）没有做成可选项：没有第二种语言、没有更新器，做成下拉框就是假开关。

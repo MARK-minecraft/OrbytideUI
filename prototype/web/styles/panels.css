@@ -357,3 +357,73 @@ body:not([data-developer="1"]) #modeHint { display: none; }
 .kb-rebuild-head{font-size:12px;font-weight:600;margin-bottom:6px}
 .kb-rebuild-actions{display:flex;gap:6px;margin-top:9px;flex-wrap:wrap}
 .kb-warn{color:#b26a00}
+
+
+/* ---------- 轨迹页（工单 09） ----------
+   一轮一张卡：轮次头（时长/调用/token）+ 步骤行（系统、用户、上下文、助手、工具）。
+   长正文折叠，工具输出可滚动——轨迹是给人事后对照的，不是第二份聊天记录。 */
+.trail-stats{display:flex;flex-wrap:wrap;gap:12px;font:10.5px var(--mono);color:var(--fg2)}
+.trail-stats .muted{color:var(--fg3)}
+.tturn{margin:0 0 10px;border:1px solid var(--line);border-radius:12px;background:var(--surface);overflow:hidden}
+.tturn.live{border-style:dashed;background:transparent}
+.tturn>summary{display:flex;align-items:center;gap:8px;padding:9px 12px;cursor:pointer;list-style:none;font-size:12px;color:var(--fg2)}
+.tturn>summary::-webkit-details-marker{display:none}
+.tturn>summary::after{content:"›";margin-left:auto;color:var(--fg3);transition:transform var(--dur)}
+.tturn[open]>summary::after{transform:rotate(90deg)}
+.tturn>summary b{color:var(--fg);font-size:12.5px;font-weight:600}
+.tturn-head{display:flex;align-items:center;gap:8px;padding:9px 12px;font-size:12px;color:var(--fg2)}
+.tturn-head b{color:var(--fg);font-size:12.5px}
+.tmode{padding:1px 6px;border:1px solid var(--line);border-radius:5px;font:10px var(--mono);color:var(--fg3)}
+.tmuted{font:10.5px var(--mono);color:var(--fg3)}
+.tflag{font:10px var(--mono);padding:1px 6px;border-radius:5px}
+.tflag.live{color:var(--accent);background:color-mix(in srgb,var(--accent) 12%,transparent)}
+.tflag.bad{color:#f28b82;background:color-mix(in srgb,#f28b82 12%,transparent)}
+.tflag.warn{color:#e8a33d;background:color-mix(in srgb,#e8a33d 12%,transparent)}
+.tsteps{padding:2px 12px 10px;border-top:1px solid var(--line)}
+.tsrow{display:grid;grid-template-columns:54px minmax(0,1fr) auto;gap:10px;align-items:start;padding:7px 0;border-bottom:1px dashed color-mix(in srgb,var(--line) 65%,transparent)}
+.tsrow:last-child{border-bottom:0}
+.tk{padding-top:2px;font:10px var(--mono);letter-spacing:.05em;color:var(--fg3)}
+.k-user .tk{color:var(--accent)}
+.k-assistant .tk{color:#81c995}
+.k-tool .tk{color:#e8a33d}
+.k-tool.bad .tk{color:#f28b82}
+.tval{min-width:0;font-size:12px;line-height:1.65;color:var(--fg2);overflow-wrap:anywhere}
+.tpre{margin:0;white-space:pre-wrap;font:11.5px/1.65 var(--mono);color:var(--fg2)}
+.tpre.toolout{max-height:220px;overflow:auto}
+.tsargs{margin-bottom:3px;font:10.5px var(--mono);color:var(--fg3);overflow-wrap:anywhere}
+.tlabel{display:block;margin-bottom:2px;font:10px var(--mono);color:var(--fg3)}
+.tmore summary{cursor:pointer;list-style:none;color:var(--fg2);font-size:11.5px}
+.tmore summary::-webkit-details-marker{display:none}
+.tsms{padding-top:2px;font:10px var(--mono);color:var(--fg3);white-space:nowrap}
+.trail-filternote{padding:2px 2px 8px;font:10.5px var(--mono);color:var(--fg3)}
+.trail-empty{display:grid;gap:6px;max-width:640px;padding:26px 4px}
+.trail-empty b{font-size:13px}
+.trail-empty span{color:var(--fg3);font-size:12px;line-height:1.7}
+
+/* ---------- 通用设置：分段按钮与滑块 ---------- */
+.prefrow{margin-bottom:14px}
+.prefseg{display:flex;flex-wrap:wrap;gap:6px}
+.prefseg .btn.on{border-color:var(--accent);color:var(--fg);background:color-mix(in srgb,var(--accent) 10%,transparent)}
+.prefrange{align-items:center}
+.prefrange input[type=range]{flex:1;min-width:120px;max-width:220px;accent-color:var(--accent)}
+.prefvalue{font:11px var(--mono);color:var(--fg2)}
+
+/* ---------- 文档库：向量模型来源 + 文件夹卡片 ---------- */
+.kb-embed{display:flex;align-items:center;gap:8px;min-width:0;padding:7px 10px;border:1px solid var(--line);border-radius:9px;background:var(--surface);font-size:11.5px;color:var(--fg2);margin-bottom:9px;flex-wrap:wrap}
+.kb-embed b{color:var(--fg);font-weight:600;font-size:12px}
+.kb-embed-dot{width:7px;height:7px;flex:none;border-radius:50%;background:#fdd663}
+.kb-embed-dot.ok{background:#81c995}
+.kb-embed-dot.bad{background:#f28b82}
+.kb-embed-origin{color:var(--fg3)}
+.kb-embed-path{max-width:280px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:1px 6px;border-radius:5px;background:var(--bg);font:10.5px var(--mono);color:var(--fg3)}
+.kb-embed .linkbtn{margin-left:auto;color:var(--accent);font-size:11.5px}
+.kb-folders{display:flex;flex-wrap:wrap;gap:7px;margin:2px 0 10px}
+.kbf{display:flex;flex-direction:column;gap:1px;min-width:104px;max-width:180px;padding:7px 10px;border:1px solid var(--line);border-radius:9px;background:var(--surface);text-align:left;color:var(--fg2)}
+.kbf:hover{background:var(--hover);color:var(--fg)}
+.kbf.on{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 9%,var(--surface))}
+.kbf b{font-size:12px;font-weight:600;color:var(--fg);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.kbf span{font:10px var(--mono);color:var(--fg3)}
+.kbf.new{border-style:dashed;color:var(--fg3)}
+.kb-empty b{display:block;font-size:13px;font-weight:600;color:var(--fg);margin-bottom:3px}
+.kb-empty span{display:block;color:var(--fg3);font-size:12px;line-height:1.7}
+.kb-empty .btn{margin-top:9px}

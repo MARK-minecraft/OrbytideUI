@@ -163,16 +163,44 @@ function renderCatalogFoot() {
   const c = state.catalog || {};
   $('#catalogFoot').textContent = c.count ? `元数据：${c.count} 个模型 · ${c.syncedAt || ''}` : '元数据：未同步';
 }
+function prefSeg(pref, options) {
+  const current = state.prefs[pref];
+  return `<div class="prefseg">${options.map(([value, label]) =>
+    `<button type="button" class="btn${current === value ? ' on' : ''}" data-action="pref" data-pref="${pref}" data-value="${value}">${esc(label)}</button>`).join('')}</div>`;
+}
+function prefRow(pref, title, hint, options) {
+  return `<div class="field prefrow"><label>${esc(title)}</label>${prefSeg(pref, options)}<div class="hintline">${esc(hint)}</div></div>`;
+}
 function renderGeneral() {
   const pane = $('#paneGeneral');
+  const p = state.prefs;
   pane.innerHTML = `
     <div class="sect-title" style="margin-top:0"><b>外观</b></div>
-    <div class="field" style="margin-bottom:14px"><label>主题</label>
-      <div style="display:flex;gap:8px">
-        <button class="btn" data-action="theme" data-theme="dark">深色</button>
-        <button class="btn" data-action="theme" data-theme="light">浅色</button>
+    ${prefRow('theme', '主题', '跟随系统会随 Windows 的浅色/深色切换；应用内始终以这里的设置为准。',
+      [['light', '浅色'], ['dark', '深色'], ['auto', '跟随系统']])}
+    <div class="field prefrow"><label>字号</label>
+      <div class="prefseg prefrange">
+        <input type="range" id="prefFontSize" min="12" max="18" step="1" value="${Number(p.fontSize) || 14}" aria-label="会话正文字号">
+        <span class="prefvalue" id="prefFontSizeValue">${Number(p.fontSize) || 14} px</span>
       </div>
-      <div class="hintline">当前：${document.documentElement.dataset.theme === 'light' ? '浅色' : '深色'}</div>
+      <div class="hintline">仅影响会话内容的字号；侧栏与设置不会跟着变。</div>
+    </div>
+    <div class="sect-title"><b>工作步骤</b></div>
+    ${prefRow('stepDetail', '工作步骤展示', '详细会展开工具参数与输出；简洁只留工具名与头两行；隐藏则只看系统/用户/助手。',
+      [['detailed', '详细'], ['simple', '简洁'], ['hidden', '隐藏']])}
+    ${prefRow('collapseSteps', '工作步骤收起时机', '「回答结束后」把每一轮的步骤折起来，需要时再点开；「不收起」始终展开。',
+      [['answer', '回答结束后'], ['never', '不收起']])}
+    ${prefRow('collapsedReply', '收起后显示的回复', '一轮里模型可能先说计划再给结论；选择只留最终结论，或全部保留。',
+      [['all', '全部回复'], ['final', '仅最终回复']])}
+    <div class="sect-title"><b>输入与显示</b></div>
+    ${prefRow('busySend', '繁忙时的发送行为', '上一轮还在生成时按 Enter：排队等它说完，或打断它立刻说。两种都不会丢掉你输入的内容。',
+      [['queue', '排队发送'], ['interrupt', '打断并发送']])}
+    ${prefRow('perfDetail', '性能与用量', '状态栏显示多少数字：详细含速率与 token，简洁只留状态，隐藏则全部收起。',
+      [['detailed', '详细'], ['simple', '简洁'], ['hide', '隐藏']])}
+    <div class="sect-title"><b>版本</b></div>
+    <div class="field">
+      <div class="hintline" style="line-height:1.75">当前版本：${esc(state.version || '本地构建')}<br>
+      这个构建没有自动更新通道：升级需要替换安装目录，数据目录（会话、知识库、设置）不会被覆盖。</div>
     </div>
     <div class="sect-title"><b>模型元数据</b></div>
     <div class="field"><div class="hintline" style="line-height:1.8">
@@ -209,6 +237,7 @@ function renderGeneral() {
     <div class="sect-title"><b>开源许可</b></div>
     <div class="field"><div class="hintline" style="line-height:1.8">
       本程序以 <b>AGPL-3.0</b> 发布。随包运行的外部组件各自保留原有许可：.NET 运行时与 WPF（MIT）、WebView2 SDK（Microsoft）、Node.js 22（MIT）、sing-box（GPL-3.0）、AnythingLLM（MIT）、SQLite 与 PdfPig（Apache-2.0 / 公有领域）。<br>
+      界面参考了 <b>DeepSeek Harness</b>（MIT，Copyright (c) 2026 DeepSeek）的设置分组与轨迹页结构；其源码未被复制，许可全文在 <code>licenses\deepseek-harness-LICENSE.txt</code>。<br>
       全部文本在安装目录的 <code>licenses\\</code> 下，逐条版本对应见 <code>licenses\\README.md</code>。
     </div><div style="margin-top:10px"><button class="btn" data-action="licenses">打开许可目录</button></div></div>
     <div class="sect-title"><b>运行诊断</b></div>
@@ -418,7 +447,10 @@ document.addEventListener('click', event => {
       case 'delete': if (confirm(`删除服务商「${(state.providers.find(p => p.id === id) || {}).name || ''}」？其密钥会一并删除。`)) post('settings.delete', { id }); return;
       case 'addModel': syncDraft(); draft.models.push({ id: '', name: '', url: '', toolCalling: false, vision: false, maxInputTokens: 0, maxOutputTokens: 0, inputPricePerMTok: 0, outputPricePerMTok: 0 }); renderSettings(); return;
       case 'delModel': syncDraft(); draft.models.splice(Number(action.dataset.index), 1); renderSettings(); return;
-      case 'theme': setTheme(action.dataset.theme); renderGeneral(); return;
+      case 'pref':
+        savePrefs({ [action.dataset.pref]: action.dataset.value });
+        renderGeneral();
+        return;
       case 'developer':
         post('settings.developer', { enabled: action.dataset.enabled === '1' });
         return;
@@ -527,10 +559,18 @@ $('#closeSettings').addEventListener('click', closeSettings);
 $('#openSettings').addEventListener('click', () => openSettings('models'));
 $('#settingsScrim').addEventListener('click', event => { if (event.target === $('#settingsScrim')) closeSettings(); });
 
-/* ---------- 主题 ---------- */
-function setTheme(theme) {
-  document.documentElement.dataset.theme = theme;
-  try { localStorage.setItem('orbytide-theme', theme); } catch { }
-}
-try { const saved = localStorage.getItem('orbytide-theme'); if (saved) document.documentElement.dataset.theme = saved; } catch { }
-$('#themeButton').addEventListener('click', () => setTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'));
+/* ---------- 主题 ----------
+   主题、字号这些已经收进 state.prefs（通用设置），这里只保留顶栏那个快捷切换。 */
+$('#themeButton').addEventListener('click', () => {
+  savePrefs({ theme: effectiveTheme() === 'dark' ? 'light' : 'dark' });
+  if (!$('#settingsScrim').hidden && !$('#paneGeneral').hidden) renderGeneral();
+});
+
+// 字号滑块：边拖边生效，只更新数字，不重建整个面板（否则一拖动就丢焦点）。
+$('#paneGeneral').addEventListener('input', event => {
+  if (event.target.id !== 'prefFontSize') return;
+  const value = Number(event.target.value) || 14;
+  savePrefs({ fontSize: value });
+  const label = $('#prefFontSizeValue');
+  if (label) label.textContent = `${value} px`;
+});

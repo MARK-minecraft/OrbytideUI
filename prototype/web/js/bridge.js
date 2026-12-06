@@ -226,6 +226,8 @@ function handleMessage(event) {
       activeThink = null;
       activeAssistantRow = null;
       renderContextChip();
+      // 「排队发送」：这一轮是自然结束的，用户在那期间敲的那条现在补发，不打断也不丢。
+      flushQueuedSend();
       break;
     }
     case 'chat.cancelled':
@@ -250,13 +252,7 @@ function handleMessage(event) {
         window.setTimeout(() => regenerateAnswer(target), 80);
       }
       // 用户在生成中按了发送：旧流已经确认停下，这一条现在自动发出。
-      if (queuedSendText) {
-        const text = queuedSendText;
-        queuedSendText = '';
-        const input = $('#heroInput');
-        if (input) input.value = text;
-        window.setTimeout(() => { if (input) submit(input); }, 60);
-      }
+      flushQueuedSend();
       break;
     case 'chat.error':
       if (payload.requestId && requestId && payload.requestId !== requestId) break;

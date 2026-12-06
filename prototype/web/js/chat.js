@@ -102,6 +102,8 @@ function setPage(page, announce = false) {
     $('#thread').hidden = true;
     $('#summary').hidden = true;
     renderTrail();
+    // 磁盘上的轨迹才是事实：进页面先问宿主要一次。
+    post('trajectory.get', { requestId: `tr-${Date.now().toString(36)}` });
   } else {
     $('#thread').hidden = app.dataset.state !== 'chat';
     updateSummary();
@@ -110,7 +112,20 @@ function setPage(page, announce = false) {
   if (announce) showToast(onTrail ? 'Agent 轨迹页' : '回到对话');
 }
 
-/* ---------- Agent 轨迹 ---------- */
+/* ---------- 轨迹（工单 09） ----------
+   这一页读的是宿主落盘的 trace.json：系统提示词、用户、检索片段、每轮助手文字、
+   每次工具调用与输出。页面自己只保留"本轮还在跑"的实时事件，其余都以磁盘为准，
+   所以重启之后轨迹还是同一份。 */
+function flushQueuedSend() {
+  if (!queuedSendText) return;
+  const text = queuedSendText;
+  queuedSendText = '';
+  const input = $('#heroInput');
+  if (!input) return;
+  input.value = text;
+  window.setTimeout(() => submit(input), 60);
+}
+
 function nowClock() { return new Date().toLocaleTimeString('zh-CN', { hour12: false }); }
 /* 后端工具协议里的结构化提示：超时是宿主限制，不是命令失败；文件不存在要引导 list_dir。 */
 function splitToolNotice(output) {
@@ -136,44 +151,123 @@ function trailPush(entry) {
   trail.push({ id: ++trailSeq, at: nowClock(), ...entry });
   renderTrail();
 }
-function trailCard(entry) {
-  const kind = entry.kind || 'note';
-  const cls = kind === 'tool' ? (entry.ok ? 'ok' : 'bad') : kind;
-  const badge = entry.badge
-    ? `<span class="tbadge ${entry.ok === false ? 'bad' : entry.ok === true ? 'ok' : ''}">${esc(entry.badge)}</span>`
-    : '';
-  let body = '';
-  if (kind === 'prompt') {
-    body = `<details class="tbody"><summary>展开完整前置词 · ${fmtTok((entry.body || '').length)} 字符（默认隐藏）</summary><pre>${esc(entry.body || '')}</pre></details>`;
-  } else if (kind === 'tool') {
-    const parsed = splitToolNotice(entry.body);
-    body = (entry.args ? `<pre class="targs">${esc(entry.args)}</pre>` : '')
-      + (parsed.notice ? `<div class="tnotice-inline ${parsed.notice.kind}">${esc(entry.body || '')}</div>` : '')
-      + `<details class="tbody"${entry.ok === false && !parsed.notice ? ' open' : ''}><summary>${entry.ok === false ? '查看失败原因' : '查看执行结果'} · ${fmtTok((entry.body || '').length)} 字符</summary><pre>${esc(entry.body || '（无输出）')}</pre></details>`;
-  } else if (entry.body) {
-    body = `<div class="tbody"><pre>${esc(entry.body)}</pre></div>`;
-  }
-  return `<article class="titem ${cls}"><i></i><div class="tcard">
-    <div class="thead"><b>${esc(entry.title || '')}</b>${badge}<span class="ttime">${esc(entry.at || '')}</span></div>
-    ${body}</div></article>`;
+
+const STEP_LABELS = { system: '系统', user: '用户', context: '上下文', assistant: '助手', tool: '工具' };
+
+function fmtMs(ms) {
+  const value = Number(ms) || 0;
+  if (value < 1000) return `${value} ms`;
+  if (value < 60000) return `${(value / 1000).toFixed(1)} s`;
+  const minutes = Math.floor(value / 60000);
+  return `${minutes} 分 ${Math.round((value % 60000) / 1000)} 秒`;
 }
+
+/* 长文本一律折叠：轨迹是拿来对照的，不是第二份聊天记录。 */
+function traceText(text, cls = '') {
+  const body = String(text || '');
+  if (!body) return '';
+  if (body.length <= 320) return `<pre class="tpre ${cls}">${esc(body)}</pre>`;
+  return `<details class="tmore"><summary>${esc(body.slice(0, 150).replace(/\s+/g, ' '))}… · ${body.length} 字符</summary><pre class="tpre ${cls}">${esc(body)}</pre></details>`;
+}
+
+function traceStepHtml(step) {
+  const kind = STEP_LABELS[step.kind] ? step.kind : 'context';
+  const detail = state.prefs.stepDetail;
+  if (kind === 'tool' && detail === 'hidden') return '';
+  if (kind === 'assistant' && state.prefs.collapsedReply === 'final' && !step.final) return '';
+  const label = kind === 'tool' ? (step.name || 'tool') : STEP_LABELS[kind];
+  const time = step.ms ? `<span class="tsms">${fmtMs(step.ms)}</span>` : '';
+  const bad = kind === 'tool' && step.ok === false;
+  let body = '';
+  if (kind === 'tool') {
+    body = detail === 'simple'
+      ? traceText(String(step.text || '').split('\n').slice(0, 2).join('\n'))
+      : `${step.args ? `<div class="tsargs">${esc(String(step.args).replace(/\s+/g, ' ').slice(0, 200))}</div>` : ''}${traceText(step.text, 'toolout')}`;
+  } else {
+    // 上下文行要说明"这是哪一段"：检索片段有来源标题，附件有文件名。
+    const head = kind === 'context' && step.label && step.label !== STEP_LABELS.context
+      ? `<span class="tlabel">${esc(step.label)}</span>`
+      : '';
+    body = head + traceText(step.text);
+  }
+  return `<div class="tsrow k-${kind}${bad ? ' bad' : ''}">
+    <span class="tk">${esc(label)}</span>
+    <div class="tval">${body || '<span class="muted">（空）</span>'}</div>
+    ${time}
+  </div>`;
+}
+
+function traceTurnHtml(turn, index, live) {
+  const steps = (turn.steps || []).map(traceStepHtml).filter(Boolean).join('');
+  if (!steps) return '';
+  const mode = MODE_LABELS[turn.mode] || turn.mode || '对话';
+  const time = turn.at ? `<span class="tmuted">${esc(turn.at)}</span>` : '';
+  const dur = turn.durationMs ? `<span class="tmuted">${fmtMs(turn.durationMs)}</span>` : '';
+  const tools = turn.toolCalls ? `<span class="tmuted">${turn.toolCalls} 次调用</span>` : '';
+  const tok = (turn.inputTokens || 0) + (turn.outputTokens || 0);
+  const tokText = tok ? `<span class="tmuted">${fmtTok(tok)} tok</span>` : '';
+  const flag = turn.cancelled ? '<span class="tflag warn">已取消</span>'
+    : turn.error ? `<span class="tflag bad">失败</span>` : '';
+  const liveFlag = live ? '<span class="tflag live">进行中</span>' : '';
+  const open = state.prefs.collapseSteps === 'never' || live;
+  return `<details class="tturn${live ? ' live' : ''}"${open ? ' open' : ''}>
+    <summary class="tturn-head"><b>第 ${index} 轮</b><span class="tmode">${esc(mode)}</span>${liveFlag}${flag}${time}${dur}${tools}${tokText}</summary>
+    <div class="tsteps">${steps}</div>
+  </details>`;
+}
+
+/* 还没落盘的本轮事件：只在这条流还在跑的时候显示，落盘后由 trajectory.state 覆盖。 */
+function trailLiveHtml() {
+  if (!trail.length) return '';
+  const rows = trail.map(entry => {
+    if (entry.kind === 'tool') {
+      return `<div class="tsrow k-tool${entry.ok === false ? ' bad' : ''}"><span class="tk">${esc(entry.title || 'tool')}</span><div class="tval">${traceText(entry.body, 'toolout')}</div><span class="tsms">${esc(entry.at || '')}</span></div>`;
+    }
+    if (entry.kind === 'prompt') {
+      return `<div class="tsrow k-system"><span class="tk">系统</span><div class="tval">${traceText(entry.body)}</div></div>`;
+    }
+    return `<div class="tsrow k-context"><span class="tk">步骤</span><div class="tval">${traceText(entry.body)}</div></div>`;
+  }).join('');
+  return `<div class="tturn live"><div class="tturn-head"><b>本次生成</b><span class="tflag live">进行中</span></div><div class="tsteps">${rows}</div></div>`;
+}
+
 function renderTrail() {
   const list = $('#trailList');
   if (!list) return;
+  const doc = state.trajectory || {};
+  const turns = doc.turns || [];
+  const stats = doc.stats || {};
   const badge = $('#trailCount');
-  if (badge) { badge.textContent = String(trail.length); badge.hidden = trail.length === 0; }
+  const total = turns.length;
+  if (badge) { badge.textContent = String(total); badge.hidden = total === 0; }
+
+  const box = $('#trailStats');
+  if (box) {
+    box.innerHTML = total
+      ? `<span>${total} 轮</span><span>${stats.toolCalls || 0} 次调用</span><span>${fmtTok((stats.inputTokens || 0) + (stats.outputTokens || 0))} tok</span><span>${fmtMs(stats.durationMs || 0)}</span>`
+      : '<span class="muted">这一份对话还没有落盘轨迹</span>';
+  }
+
   const filter = ($('#trailFilter')?.value || '').trim().toLowerCase();
-  const items = filter
-    ? trail.filter(entry => `${entry.title || ''} ${entry.badge || ''} ${entry.args || ''} ${entry.body || ''}`.toLowerCase().includes(filter))
-    : trail;
-  const pinned = list.scrollHeight - list.scrollTop - list.clientHeight < 90;
-  if (!items.length) {
-    list.innerHTML = filter
-      ? `<div class="hintline" style="padding:16px 2px">没有匹配「${esc(filter)}」的轨迹。</div>`
-      : '<div class="hintline" style="padding:16px 2px">Agent / 搜索模式的工具调用与自我调用轨迹。</div>';
+  const matches = turn => `${(turn.steps || []).map(step => `${step.label || ''} ${step.text || ''} ${step.args || ''} ${step.name || ''}`).join(' ')} ${turn.mode || ''}`.toLowerCase().includes(filter);
+  const visible = filter ? turns.filter(matches) : turns;
+  const cards = visible.map((turn, index) => traceTurnHtml(turn, turns.indexOf(turn) + 1, false)).filter(Boolean);
+
+  if (!cards.length && !trail.length) {
+    list.innerHTML = `<div class="trail-empty">
+      <b>${filter ? '没有匹配的步骤' : '还没有轨迹'}</b>
+      <span>${filter
+        ? `过滤「${esc(filter)}」没有命中任何步骤。清空搜索框可以看全部。`
+        : '发一条消息之后，这里会按轮次列出：系统提示词、你的问题、检索到的片段、每一次工具调用与它的输出。Agent 与搜索模式的内容更完整；普通对话只有系统提示与一问一答。'}</span>
+    </div>`;
     return;
   }
-  mount(list, items.map(trailCard).join(''));
+
+  const pinned = list.scrollHeight - list.scrollTop - list.clientHeight < 90;
+  mount(list, `${filter ? `<div class="trail-filternote">过滤「${esc(filter)}」：${visible.length} / ${total} 轮</div>` : ''}${cards.join('')}${trailLiveHtml()}`);
+  if (filter) {
+    $$('.tturn', list).forEach(node => { node.open = true; });
+  }
   if (pinned) list.scrollTop = list.scrollHeight;
 }
 

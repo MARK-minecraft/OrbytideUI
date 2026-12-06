@@ -73,6 +73,7 @@ function renderDocumentsTab() {
           <button class="${membersView ? '' : 'on'}" data-kbview="library">文档库</button>
           <button class="${membersView ? 'on' : ''}" data-kbview="members">当前空间成员</button>
         </div>
+        <div class="kb-embed" id="kbEmbed"><span class="hintline">正在读取向量模型…</span></div>
         <div class="kb-docbar">
           <input class="input" id="kbDocSearch" placeholder="搜索标题、作者、来源…" aria-label="搜索文档" value="${esc(state.kbDocSearch)}">
           <select class="input" id="kbDocSort" aria-label="排序方式">
@@ -93,6 +94,7 @@ function renderDocumentsTab() {
           <button class="btn tiny danger" id="kbDeleteDocs" ${a.ready ? '' : 'disabled'}>删除所选</button>
           <button class="btn tiny" id="kbRebuildIndex" ${a.ready ? '' : 'disabled'}>重建索引…</button>
         </div>
+        <div class="kb-folders" id="kbFolders"></div>
         <div class="kb-rebuild" id="kbRebuildState" hidden></div>
         <div class="kb-selectall">
           <input type="checkbox" id="kbSelectAll" aria-label="全选文档">
@@ -171,6 +173,16 @@ function renderDocumentsTab() {
     state.kbDocOffset = 0;
     kbRefreshDocuments();
   });
+  // 文件夹做成卡片：新建之后立刻能在列表里看见，点一下就进入，不用去下拉框里找。
+  $('#kbFolders').addEventListener('click', event => {
+    if (event.target.closest('[data-newfolder]')) { kbNewFolder(); return; }
+    const card = event.target.closest('[data-folder]');
+    if (!card) return;
+    state.kbDocFolder = card.dataset.folder || null;
+    state.kbDocOffset = 0;
+    renderKbFolders();
+    kbRefreshDocuments();
+  });
 
   host.querySelectorAll('[data-kbview]').forEach(button => {
     button.addEventListener('click', () => {
@@ -198,6 +210,8 @@ function renderDocumentsTab() {
   });
 
   renderDocList();
+  renderKbFolders();
+  renderKbEmbed();
   renderImportBody();
   renderJobList();
   if (state.kbDuplicates) renderDuplicateDialog();
@@ -260,16 +274,86 @@ function renderDocList() {
     return;
   }
   if (!rows.length) {
-    const empty = state.kbDocView === 'members'
-      ? '这个知识空间还没有文档。把文档导入到该空间后会出现在这里。'
-      : (state.kbDocSearch ? '没有匹配的文档。' : '文档库还是空的。选择文件或链接开始导入。');
-    list.innerHTML = `<div class="kb-empty">${esc(empty)}</div>`;
+    if (state.kbDocView === 'members') {
+      list.innerHTML = '<div class="kb-empty"><b>这个空间还没有文档</b><span>先在这里勾选文档，再在「知识空间」里把它们加入这个空间。</span></div>';
+      return;
+    }
+    if (state.kbDocSearch) {
+      list.innerHTML = `<div class="kb-empty"><b>没有匹配「${esc(state.kbDocSearch)}」的文档</b><span>换个关键词，或清空搜索框。</span></div>`;
+      return;
+    }
+    if (state.kbDocFolder) {
+      list.innerHTML = `<div class="kb-empty"><b>「${esc(state.kbDocFolder)}」里还没有文档</b><span>选中左边的文档后可以移动到该文件夹；也可以直接往这个文件夹里导入。</span></div>`;
+      return;
+    }
+    list.innerHTML = `<div class="kb-empty">
+      <b>知识库还是空的</b>
+      <span>知识库是你自己的资料：导入的文档会按段落切分、变成“向量”，回答时先在里面找依据，再把用到的段落标成 [1][2]。<br>
+      导入是本地完成的，不会把文件上传到别处。</span>
+      <button class="btn tiny solid" id="kbEmptyPick">选择文件…</button>
+    </div>`;
+    $('#kbEmptyPick')?.addEventListener('click', () => post('anything.documents.pick', { requestId: kbDocRequestId() }));
     return;
   }
 
   for (const doc of rows) {
     list.append(kbDocRow(doc));
   }
+}
+
+/**
+ * 文件夹卡片。空文件夹也显示——刚建完的文件夹里什么都没有，以前它在文档树里根本不出现，
+ * 用户看到的就是"点了新建，什么也没有发生"。
+ */
+function renderKbFolders() {
+  const box = $('#kbFolders');
+  if (!box) return;
+  if (state.kbDocView === 'members') {
+    box.hidden = true;
+    box.replaceChildren();
+    return;
+  }
+  box.hidden = false;
+  const folders = state.kbFolders || [];
+  const total = state.kbDocTotal || (state.kbDocs || []).length;
+  const all = `<button type="button" class="kbf${state.kbDocFolder ? '' : ' on'}" data-folder=""><b>全部文档</b><span>${total} 篇</span></button>`;
+  const cards = folders.map(folder => {
+    const count = Number(folder.count) || 0;
+    return `<button type="button" class="kbf${state.kbDocFolder === folder.name ? ' on' : ''}" data-folder="${esc(folder.name || '')}"><b>${esc(folder.name || '')}</b><span>${count ? `${count} 篇` : '空文件夹'}</span></button>`;
+  }).join('');
+  const add = '<button type="button" class="kbf new" data-newfolder><b>＋ 新建文件夹</b><span>把文档分组</span></button>';
+  mount(box, all + cards + add);
+}
+
+/**
+ * 「这个向量模型是哪来的」——知识库页最常被问到、也最容易答错的一行。
+ * 数据来自宿主：provider / model / 本机权重路径 / 权重是否已下载，全是事实，不是推断。
+ */
+function renderKbEmbed() {
+  const box = $('#kbEmbed');
+  if (!box) return;
+  const info = state.embedding;
+  if (!info) {
+    if (!box.dataset.asked) {
+      box.dataset.asked = '1';
+      post('settings.embedding');
+    }
+    return;
+  }
+  const providerName = { native: '内置向量模型', openai: 'OpenAI 官方', ollama: '本机 Ollama' }[info.provider] || info.provider;
+  const ready = info.provider === 'native' ? !!info.modelPresent : true;
+  const origin = info.provider === 'native'
+    ? (info.modelPresent ? '随程序附带，权重已在本机' : '随程序附带，权重尚未下载')
+    : info.provider === 'ollama'
+      ? `由 ${info.baseUrl || '本机 Ollama'} 提供`
+      : `由 ${info.baseUrl || 'OpenAI'} 提供`;
+  box.innerHTML = `
+    <i class="kb-embed-dot ${ready ? 'ok' : 'bad'}"></i>
+    <b>${esc(providerName)} · ${esc(info.model || '')}</b>
+    <span class="kb-embed-origin">${esc(origin)}</span>
+    ${info.modelPath ? `<code class="kb-embed-path" title="${esc(info.modelPath)}">${esc(info.modelPath)}</code>` : ''}
+    <button class="linkbtn" id="kbEmbedChange" title="在设置里更换向量模型">更换</button>`;
+  $('#kbEmbedChange')?.addEventListener('click', () => openSettings('general'));
 }
 
 /** 一个文档行：勾选框 + 元数据 + 行内操作。 */

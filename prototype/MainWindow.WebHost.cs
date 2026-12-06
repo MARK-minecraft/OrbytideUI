@@ -44,27 +44,6 @@ public sealed partial class MainWindow
                 }
             };
 
-            // A collapsed WebView2 may not have a HWND yet, so make it visible briefly while
-            // the core is created. The chat view sits above it and hides this during startup.
-            IdeWebView.Visibility = Visibility.Visible;
-            await IdeWebView.EnsureCoreWebView2Async(webViewEnvironment);
-            ideCoreWebView = IdeWebView.CoreWebView2;
-            ideCoreWebView.Settings.IsStatusBarEnabled = false;
-            ideCoreWebView.Settings.AreDefaultContextMenusEnabled = false;
-            ideCoreWebView.Settings.AreDevToolsEnabled = System.Diagnostics.Debugger.IsAttached;
-            ideCoreWebView.WebMessageReceived += IdeWebView_WebMessageReceived;
-            ideCoreWebView.NavigationStarting += (_, navigationArgs) =>
-            {
-                if (!IsAllowedUri(navigationArgs.Uri))
-                {
-                    navigationArgs.Cancel = true;
-                }
-            };
-            // The floating ball only belongs to the IDE document. The chat document keeps
-            // running underneath and never receives (or needs) the injected overlay.
-            await ideCoreWebView.AddScriptToExecuteOnDocumentCreatedAsync(IdeOverlay.Script);
-            IdeWebView.Visibility = Visibility.Collapsed;
-
             var webDirectory = Path.Combine(AppContext.BaseDirectory, "web");
             if (!Directory.Exists(webDirectory))
             {
@@ -82,6 +61,11 @@ public sealed partial class MainWindow
                 CoreWebView2HostResourceAccessKind.DenyCors);
             coreWebView.Navigate($"https://{WebHostName}/index.html");
             PrototypeLog.Write("WebView2 host initialized");
+
+            // 代码工作区是第二个 WebView2。它的初始化曾经排在这一行之前：只要它慢一步或者
+            // 卡住，聊天页就永远不导航——窗口在、输入框不出现、连关窗口都要等很久。
+            // 现在聊天先上线，工作区在后台自己准备，失败也只影响工作区。
+            _ = WarmIdeHostAsync(webViewEnvironment);
             _ = StartProxyOnLaunchAsync();
             _ = WarmIdeAsync();
             SendAnythingState();
@@ -91,6 +75,67 @@ public sealed partial class MainWindow
         {
             PrototypeLog.Write($"Initializing WebView2 failed: {exception}");
         }
+    }
+
+    /// <summary>
+    /// Creates the second WebView2 after the chat page is already on screen. A collapsed
+    /// WebView2 may not have a HWND yet, so it is made visible for the duration and hidden
+    /// again in <c>finally</c> — a failed warm-up must not leave an empty white pane on top.
+    /// </summary>
+    private async Task WarmIdeHostAsync(CoreWebView2Environment environment)
+    {
+        try
+        {
+            PrototypeLog.Write("Warming the code-workspace WebView2");
+            IdeWebView.Visibility = Visibility.Visible;
+            _ = HideIdePaneIfItNeverStartsAsync();
+            await IdeWebView.EnsureCoreWebView2Async(environment);
+            ideCoreWebView = IdeWebView.CoreWebView2;
+            ideCoreWebView.Settings.IsStatusBarEnabled = false;
+            ideCoreWebView.Settings.AreDefaultContextMenusEnabled = false;
+            ideCoreWebView.Settings.AreDevToolsEnabled = System.Diagnostics.Debugger.IsAttached;
+            ideCoreWebView.WebMessageReceived += IdeWebView_WebMessageReceived;
+            ideCoreWebView.NavigationStarting += (_, navigationArgs) =>
+            {
+                if (!IsAllowedUri(navigationArgs.Uri))
+                {
+                    navigationArgs.Cancel = true;
+                }
+            };
+            // The floating ball only belongs to the IDE document. The chat document keeps
+            // running underneath and never receives (or needs) the injected overlay.
+            await ideCoreWebView.AddScriptToExecuteOnDocumentCreatedAsync(IdeOverlay.Script);
+            PrototypeLog.Write("Code-workspace WebView2 ready");
+        }
+        catch (Exception exception)
+        {
+            PrototypeLog.Write($"Code-workspace WebView2 failed to start: {exception.Message}");
+            try
+            {
+                Post("ide.state", new { running = false, installing = false, message = "代码工作区未能启动，聊天与知识库不受影响。" });
+            }
+            catch (Exception)
+            {
+                // The page may not be loaded yet; the log line above is the durable record.
+            }
+        }
+        finally
+        {
+            IdeWebView.Visibility = Visibility.Collapsed;
+        }
+    }
+
+    /// <summary>
+    /// A WebView2 that never finishes creating its core would leave the IDE pane sitting visible
+    /// on top of the chat. Twenty seconds is far longer than a healthy start and short enough
+    /// that nobody stares at a white rectangle.
+    /// </summary>
+    private async Task HideIdePaneIfItNeverStartsAsync()
+    {
+        await Task.Delay(TimeSpan.FromSeconds(20));
+        if (ideCoreWebView is not null) return;
+        PrototypeLog.Write("Code-workspace WebView2 did not start within 20s; hiding its pane");
+        IdeWebView.Visibility = Visibility.Collapsed;
     }
 
     /// <summary>

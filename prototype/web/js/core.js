@@ -60,6 +60,51 @@ let draft = null;
 let stream = { startedAt: 0, chars: 0, timer: null };
 let compactRequestId = '';
 
+/* ---------- 界面偏好（通用设置） ----------
+   这些是"这台机器上的界面"：主题、字号、步骤展示、繁忙时的发送方式。
+   它们不写进 chat-settings.json，也不改变模型行为——换了不该影响任何一次回答。 */
+const PREF_DEFAULTS = {
+  theme: 'auto',            // light | dark | auto
+  fontSize: 14,             // 会话正文，12–18px
+  stepDetail: 'detailed',   // detailed | simple | hidden
+  collapseSteps: 'answer',  // answer | never
+  collapsedReply: 'all',    // all | final
+  busySend: 'queue',        // queue | interrupt
+  perfDetail: 'detailed'    // detailed | simple | hide
+};
+function loadPrefs() {
+  try {
+    return { ...PREF_DEFAULTS, ...JSON.parse(localStorage.getItem('orbytide-ui') || '{}') };
+  } catch { return { ...PREF_DEFAULTS }; }
+}
+state.prefs = loadPrefs();
+state.trajectory = { conversationId: '', title: '', turns: [], stats: {} };
+
+function savePrefs(patch) {
+  state.prefs = { ...state.prefs, ...patch };
+  try { localStorage.setItem('orbytide-ui', JSON.stringify(state.prefs)); } catch { /* 隐私模式写不进去就只在本窗口生效 */ }
+  applyPrefs();
+  if (state.page === 'trail') renderTrail();
+}
+function effectiveTheme() {
+  if (state.prefs.theme !== 'auto') return state.prefs.theme;
+  return window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+}
+function applyPrefs() {
+  document.documentElement.dataset.theme = effectiveTheme();
+  document.documentElement.dataset.themeMode = state.prefs.theme;
+  document.documentElement.style.setProperty('--msg-font', `${Number(state.prefs.fontSize) || 14}px`);
+  document.body.dataset.steps = state.prefs.stepDetail;
+  document.body.dataset.perf = state.prefs.perfDetail;
+}
+applyPrefs();
+if (window.matchMedia) {
+  const scheme = window.matchMedia('(prefers-color-scheme: light)');
+  const onChange = () => { if (state.prefs.theme === 'auto') applyPrefs(); };
+  if (scheme.addEventListener) scheme.addEventListener('change', onChange);
+  else if (scheme.addListener) scheme.addListener(onChange);
+}
+
 function post(type, data = {}) { if (!bridge) { showToast('WebView2 消息桥尚未连接'); return; } bridge.postMessage({ type, ...data }); }
 window.addEventListener('error', event => post('client.error', { message: `${event.message} @${event.lineno}:${event.colno}` }));
 window.addEventListener('unhandledrejection', event => post('client.error', { message: String(event.reason && event.reason.stack || event.reason) }));
@@ -78,7 +123,10 @@ const SAFE_ATTR = {
   IMG: ['src','alt','loading','title'],
   TD: ['style','colspan','rowspan'],
   TH: ['style','colspan','rowspan'],
-  DETAILS: ['open'],
+  // class 必须放行：思维过程、轨迹轮次都是 <details class="...">，丢掉 class 之后
+  // 样式整块失效——页面看起来"没有设计"，而且很难从 DOM 上看出原因。
+  DETAILS: ['class','open'],
+  SUMMARY: ['class'],
   DIV: ['class','style'],
   SPAN: ['class','style'],
   P: ['class'],

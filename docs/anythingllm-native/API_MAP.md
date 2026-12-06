@@ -233,6 +233,12 @@ GET  /accepts                 支持的类型探测
 23. **向量数是另一个 API 面的事**：`/system/system-vectors?slug=` 需要管理员/经理会话，`/v1/system/vector-count` 只给全库总数。API Key 客户端因此拿不到单空间计数——P-011 把它挂到 workspace 响应上，读失败时给 0 而不是让整个读取失败。
 24. **`addDocuments` 只插入不删除**：同一篇文档再嵌一次会留下两代向量（旧模型 + 新模型同时可被召回）。重建必须先 `deletes` 再 `adds`。
 25. **向量缓存按文件存在命中，不看模型也不看分块**：`cachedVectorInformation` 的键是 `uuidv5(文档 location, uuidv5.URL)`，文件在 `STORAGE_DIR/vector-cache/<uuid>.json`。不先清掉它，换模型后的"重建"会复用旧向量并报告成功。
+26. **空文件夹上游是有的，界面没有**：`viewLocalFiles` 会把每个目录都返回（含 0 篇的），但界面只把它放进一个下拉框；用户刚建完就"看不见"。任何"新建"动作都必须在列表里立刻有一个可点击的落点。
+27. **第二个 WebView2 的初始化不能排在聊天导航之前**：`EnsureCoreWebView2Async` 慢一步，整个聊天页就不出现（窗口在、内容白、连关窗口都变慢）。聊天先上线，工作区后台准备并按超时降级（ADR-0017）。
+28. **`CloseMainWindow()` 返回 true 只代表 WM_CLOSE 投递成功**：WebView2 收尾可能让进程再活十几秒。关闭流程要有预算，不能等组件"自己想起来"退出。
+29. **轨迹是证据层，不是第二份聊天记录**：必须记录系统提示词、检索片段与工具输出（否则出问题时无从对照），同时必须截断（否则一份 trace 就能让页面卡住）。
+30. **`trajectory.state` 到达后要清掉页面的实时事件**：否则同一轮既有"进行中"的临时行、又有落盘后的正式行，同一步骤出现两次。
+31. **出口白名单会剥掉 `<details>` 的 class**：白名单只放行 `open` 时，思维过程与轨迹卡片都会失去样式，而 DOM 结构看起来完全正常。
 
 ## 6. OrbytideUI 当前已封装（类型化）
 
@@ -326,6 +332,17 @@ GET  /accepts                 支持的类型探测
 | `anything.documents.preview` | ToHost | `location`/`requestId` |
 | `anything.documents.open` | ToHost | `location`/`requestId` |
 | `anything.documents.import` | ToHost | `duplicatePolicy`/`files`/`folder`/`metadata`/`requestId`/`workspaces` |
+
+### 6.3 09 阶段新增 IPC（轨迹与通用设置）
+
+| 名称 | 方向 | 字段 |
+|---|---|---|
+| `trajectory.get` | ToHost | `conversationId`（空 = 当前对话）/`requestId` |
+| `trajectory.clear` | ToHost | `requestId` |
+| `trajectory.state` | ToWeb | `ok`/`requestId`/`conversationId`/`title`/`updatedAt`/`turns[]`/`stats{rounds,toolCalls,inputTokens,outputTokens,durationMs}` |
+| `settings.embedding` | ToWeb（追加字段） | `modelPath`（native 权重目录）/`modelPresent` |
+
+`turns[]` 的形状（落盘契约，页面与 `TrajectoryProbe` 共同断言）：`requestId`/`at`/`mode`/`model`/`connection`/`user`/`steps[]`/`durationMs`/`rounds`/`toolCalls`/`inputTokens`/`outputTokens`/`cachedTokens`/`cancelled`/`error`；`steps[]` 为 `kind`(`system|user|context|assistant|tool`)/`label`/`text`/`name`/`args`/`ok`/`ms`/`round`/`final`。
 
 ## 7. 补丁清单（上游文件改动登记）
 

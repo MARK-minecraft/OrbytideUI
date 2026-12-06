@@ -78,6 +78,7 @@ export type HostEvent =
   | "settings.state"
   | "tool.confirm"
   | "tool.confirm.closed"
+  | "trajectory.state"
   | "vault.error"
   | "vault.initialized"
   | "vault.unlocked"
@@ -176,6 +177,8 @@ export type HostCommand =
   | "settings.save"
   | "tool.decision"
   | "tool.revoke"
+  | "trajectory.clear"
+  | "trajectory.get"
   | "vault.initialize"
   | "vault.recover"
   | "vault.unlock"
@@ -239,7 +242,7 @@ export interface HostPayloads {
   "history.warning": { message?: unknown; };
   "ide.installed": { message?: unknown; };
   "ide.opening": { message?: unknown; };
-  "ide.state": { message?: unknown; phase?: unknown; };
+  "ide.state": { installing?: unknown; message?: unknown; phase?: unknown; progress?: unknown; running?: unknown; };
   "ipc.error": { message?: unknown; type?: unknown; };
   "model.selected": { budgetEstimated?: unknown; connectionId?: unknown; connectionName?: unknown; generating?: unknown; maxInputTokens?: unknown; maxOutputTokens?: unknown; model?: unknown; modelName?: unknown; };
   "models.discovered": { local?: unknown; warning?: unknown; };
@@ -252,7 +255,7 @@ export interface HostPayloads {
   "proxy.saved": { message?: unknown; };
   "proxy.state": { added?: unknown; available?: unknown; config?: unknown; delays?: unknown; message?: unknown; skipped?: unknown; status?: unknown; };
   "proxy.state.changed": { available?: unknown; clashPort?: unknown; downTotal?: unknown; elevated?: unknown; installed?: unknown; lastError?: unknown; mixedPort?: unknown; mode?: unknown; pid?: unknown; restarts?: unknown; running?: unknown; selectedTag?: unknown; upTotal?: unknown; version?: unknown; };
-  "settings.embedding": { baseUrl?: unknown; batchSize?: unknown; configPath?: unknown; dimensions?: unknown; error?: unknown; keyPresent?: unknown; model?: unknown; needsRestart?: unknown; ok?: unknown; provider?: unknown; providers?: unknown; requestId?: unknown; similarityThreshold?: unknown; topN?: unknown; };
+  "settings.embedding": { baseUrl?: unknown; batchSize?: unknown; configPath?: unknown; dimensions?: unknown; error?: unknown; keyPresent?: unknown; model?: unknown; modelPath?: unknown; modelPresent?: unknown; needsRestart?: unknown; ok?: unknown; provider?: unknown; providers?: unknown; requestId?: unknown; similarityThreshold?: unknown; topN?: unknown; };
   "settings.embedding.diagnostic": { cacheBytes?: unknown; error?: unknown; keyPresent?: unknown; latencyMs?: unknown; model?: unknown; modelPresent?: unknown; ok?: unknown; provider?: unknown; reachable?: unknown; requestId?: unknown; };
   "settings.error": { message?: unknown; };
   "settings.resources": { defaultRoot?: unknown; error?: unknown; ideBytes?: unknown; modelBytes?: unknown; ok?: unknown; origin?: unknown; requestId?: unknown; root?: unknown; writable?: unknown; };
@@ -260,6 +263,7 @@ export interface HostPayloads {
   "settings.state": { approvedTools?: unknown; catalog?: unknown; developerMode?: unknown; local?: unknown; permissionConfirm?: unknown; providers?: unknown; selectedConnectionId?: unknown; selectedModelId?: unknown; };
   "tool.confirm": { args?: unknown; detail?: unknown; name?: unknown; title?: unknown; };
   "tool.confirm.closed": { decision?: unknown; id?: unknown; };
+  "trajectory.state": { conversationId?: unknown; ok?: unknown; requestId?: unknown; stats?: unknown; title?: unknown; turns?: unknown; updatedAt?: unknown; };
   "vault.error": { message?: unknown; };
   "vault.initialized": { recoveryKey?: unknown; };
   "vault.unlocked": Record<string, unknown>;
@@ -359,6 +363,8 @@ export interface CommandPayloads {
   "settings.save": { provider?: unknown; };
   "tool.decision": { id?: unknown; decision?: unknown; };
   "tool.revoke": { name?: unknown; };
+  "trajectory.clear": { requestId?: unknown; };
+  "trajectory.get": { conversationId?: unknown; requestId?: unknown; };
   "vault.initialize": { password?: unknown; };
   "vault.recover": { recoveryKey?: unknown; password?: unknown; };
   "vault.unlock": { password?: unknown; };

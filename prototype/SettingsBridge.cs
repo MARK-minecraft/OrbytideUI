@@ -441,8 +441,26 @@ public sealed partial class MainWindow
         catalog = CatalogPayload(),
         permissionConfirm = FeatureFlags.Current.PermissionConfirm,
         developerMode = FeatureFlags.Current.DeveloperMode,
-        approvedTools = permissions.Permanent.ToArray()
+        approvedTools = permissions.Permanent.ToArray(),
+        // 通用设置里要显示"当前版本"。取程序集版本，取不到就说明这是本地构建。
+        version = AppVersion()
     });
+
+    private static string AppVersion()
+    {
+        try
+        {
+            var assembly = typeof(MainWindow).Assembly;
+            var informational = System.Reflection.CustomAttributeExtensions
+                .GetCustomAttribute<System.Reflection.AssemblyInformationalVersionAttribute>(assembly)?.InformationalVersion;
+            if (!string.IsNullOrWhiteSpace(informational)) return informational.Split('+')[0];
+            return assembly.GetName().Version?.ToString(3) ?? string.Empty;
+        }
+        catch (Exception)
+        {
+            return string.Empty;
+        }
+    }
 
     /// <summary>
     /// Developer mode is a display switch, not a capability: it only reveals numbers the host
@@ -595,6 +613,9 @@ public sealed partial class MainWindow
         var registry = new EmbeddingRegistry(dataRoot);
         var saved = registry.Load();
         var profile = saved.ToProfile();
+        // 知识库页面需要回答一个最常被问到的问题：「这个向量模型是哪来的、装在哪」。
+        // native 是随程序附带、下载到本机模型目录的权重，路径就在这里给出，不是猜的。
+        var modelPath = profile.IsNative ? new EmbeddingDiagnostics(dataRoot).ModelDirectory(profile.Model) : string.Empty;
         Send("settings.embedding", new
         {
             ok = true,
@@ -609,6 +630,8 @@ public sealed partial class MainWindow
             dimensions = profile.Dimensions,
             keyPresent = registry.HasKey(profile.Provider),
             configPath = EmbeddingRegistry.ConfigPath(dataRoot),
+            modelPath,
+            modelPresent = modelPath.Length > 0 && Directory.Exists(modelPath),
             needsRestart,
         });
     }

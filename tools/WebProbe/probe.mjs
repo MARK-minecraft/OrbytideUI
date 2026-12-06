@@ -162,9 +162,17 @@ check('rendered strong survives', !!body.querySelector('strong'));
 
 console.log('\n[6] panel templates keep their structure');
 const trailHost = document.createElement('div');
-mount(trailHost, window.trailCard({ kind: 'tool', title: 'read_file', ok: true, args: 'path = a.md', body: 'ok', at: '12:00' }));
-check('trail card keeps <article>', !!trailHost.querySelector('article.titem'), trailHost.innerHTML.slice(0, 120));
-check('trail card keeps details', !!trailHost.querySelector('details'));
+mount(trailHost, window.traceTurnHtml({
+  at: '12:00', mode: 'agent', durationMs: 1200, toolCalls: 1, inputTokens: 10, outputTokens: 20,
+  steps: [
+    { kind: 'system', label: '系统提示词', text: '你是助手。' },
+    { kind: 'user', label: '用户', text: '你好' },
+    { kind: 'tool', name: 'read_file', label: 'read_file', args: '{"path":"a.md"}', ok: true, text: 'ok' }
+  ]
+}, 1, false));
+check('trajectory turn is a <details>', !!trailHost.querySelector('details.tturn'), trailHost.innerHTML.slice(0, 120));
+check('trajectory renders the user step', /你好/.test(trailHost.textContent));
+check('trajectory renders the tool step', !!trailHost.querySelector('.tsrow.k-tool'));
 
 const toolHost = document.createElement('div');
 mount(toolHost, '<div class="who"><i></i>AGENT TOOL · read_file</div><div class="toolcard ok"><div class="toolhead"><b>read_file</b><span class="tstat">执行成功</span></div><pre>safe</pre></div>');
@@ -533,7 +541,11 @@ check('the pick command was posted', !!pick, JSON.stringify(docSent.slice(-3)));
 check('the pick carries a request id', !!pick && !!pick.requestId);
 
 // --- empty library -----------------------------------------------------------
-check('an empty library explains itself', document.querySelector('#kbDocList').textContent.includes('文档库还是空的'));
+check('an empty library explains itself', document.querySelector('#kbDocList').textContent.includes('知识库还是空的'),
+      document.querySelector('#kbDocList').textContent.slice(0, 80));
+check('the empty library offers the one action that starts it', !!document.querySelector('#kbEmptyPick'));
+check('the empty library says what a knowledge base is for',
+      document.querySelector('#kbDocList').textContent.includes('向量'));
 
 // --- accepted file types come from the engine --------------------------------
 window.handleMessage({
@@ -1071,6 +1083,8 @@ check('the fix action really opens settings', !document.querySelector('#settings
 document.querySelector('#closeSettings').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
 await wait(10);
 
+// 繁忙时的发送行为：先测「打断并发送」——取消必须带请求号，并且在确认后补发。
+window.eval("savePrefs({ busySend: 'interrupt' })");
 // 取消没有回音时，页面那个 requestId 清不掉，之后每次「发送」都只是再取消一次。
 window.eval("showEmpty(); requestId = 'req-stuck'; queuedSendText = '';");
 chatOutbox.length = 0;
@@ -1089,6 +1103,23 @@ await wait(120);
 const replayed = chatOutbox.filter(m => m.type === 'chat.send').pop();
 check('the queued message is sent once the cancel is confirmed', !!replayed && replayed.text === '排队的第二条', JSON.stringify(chatOutbox.map(m => m.type)));
 window.eval("requestId = ''; queuedSendText = '';");
+
+// 默认的「排队发送」：不打断，等这一轮自然结束再发，输入不会丢。
+window.eval("savePrefs({ busySend: 'queue' }); requestId = 'req-running'; queuedSendText = '';");
+chatOutbox.length = 0;
+composerInput().value = '排队的那条';
+composerInput().dispatchEvent(new window.Event('input', { bubbles: true }));
+document.querySelector('#heroComposer').requestSubmit();
+await wait(30);
+check('queue mode does not cancel the running answer',
+  !chatOutbox.some(m => m.type === 'chat.cancel'), JSON.stringify(chatOutbox.map(m => m.type)));
+check('queue mode keeps the text until the turn ends', window.eval('queuedSendText') === '排队的那条');
+window.handleMessage({ data: { type: 'chat.done', payload: { requestId: 'req-running', rounds: 1, toolCalls: 0, okCalls: 0, chars: 3 } } });
+await wait(140);
+check('queue mode sends the held message when the turn ends',
+  chatOutbox.filter(m => m.type === 'chat.send').some(m => m.text === '排队的那条'),
+  JSON.stringify(chatOutbox.map(m => m.type + ':' + (m.text || ''))));
+window.eval("requestId = ''; queuedSendText = ''; savePrefs({ busySend: 'interrupt' });");
 
 // 代码工作区的安装进度曾经借走整条状态栏，卡在 0% 时聊天状态永远看不见。
 document.querySelector('#connectionStatus').textContent = '空闲';
@@ -1119,6 +1150,113 @@ window.eval("requestId = ''; queuedSendText = '';");
 window.eval('showEmpty()');
 await wait(10);
 check('an empty conversation does not show a blank context chip', document.querySelector('#contextChip').hidden === true);
+
+
+console.log('\n[18] 通用设置真的改变界面，轨迹页读的是宿主落盘的记录');
+// 设置页那些开关必须连着行为：只画一个下拉框、不改变任何东西，是最难被发现的假实现。
+window.eval("showEmpty(); setPage('chat'); openSettings('general')");
+await wait(30);
+const generalNow = document.querySelector('#paneGeneral');
+const generalText = generalNow.textContent;
+for (const label of ['主题', '字号', '工作步骤展示', '工作步骤收起时机', '收起后显示的回复', '繁忙时的发送行为', '性能与用量']) {
+  check(`general settings offers ${label}`, generalText.includes(label), generalText.slice(0, 120));
+}
+check('the version row says which build this is', /当前版本/.test(generalText));
+
+// 字号：滑块必须真的改变会话正文，而不只是写一个数字。
+window.eval("savePrefs({ fontSize: 17 })");
+await wait(10);
+const bodyFont = window.getComputedStyle(document.querySelector('#messages')).fontSize;
+check('font size preference reaches the stylesheet',
+  window.eval("document.documentElement.style.getPropertyValue('--msg-font')") === '17px', bodyFont);
+
+// 主题：跟随系统时由 matchMedia 决定；显式选择必须盖过系统。
+window.eval("savePrefs({ theme: 'light' })");
+await wait(10);
+check('light theme is applied to the document', document.documentElement.dataset.theme === 'light');
+window.eval("savePrefs({ theme: 'dark' })");
+await wait(10);
+check('dark theme is applied to the document', document.documentElement.dataset.theme === 'dark');
+window.eval("savePrefs({ theme: 'auto' })");
+await wait(10);
+check('follow-system resolves to a concrete theme',
+  ['light', 'dark'].includes(document.documentElement.dataset.theme) &&
+  document.documentElement.dataset.themeMode === 'auto');
+
+// 工具步骤的详细程度是轨迹页的真开关。
+window.eval("savePrefs({ stepDetail: 'hidden', theme: 'dark' }); closeSettings(); setPage('trail')");
+await wait(30);
+const trailSent = [];
+window.chrome.webview.postMessage = message => trailSent.push(message);
+window.handleMessage({ data: { type: 'trajectory.state', payload: {
+  conversationId: 'c1', title: '轨迹测试', updatedAt: '2026-12-06 17:30:00',
+  turns: [
+    { requestId: 'r1', at: '17:30:01', mode: 'agent', durationMs: 2400, rounds: 2, toolCalls: 1,
+      inputTokens: 1200, outputTokens: 300,
+      steps: [
+        { kind: 'system', label: '系统提示词', text: '你是助手，先搜索再回答。' },
+        { kind: 'user', label: '用户', text: '这些技能有用吗' },
+        { kind: 'context', label: '知识库 · 手册', text: '片段正文' },
+        { kind: 'assistant', label: '助手', text: '先说计划：我会列目录', final: false },
+        { kind: 'tool', name: 'list_dir', label: 'list_dir', args: '{"path":"."}', ok: true, text: 'a.md\nb.md', ms: 40 },
+        { kind: 'assistant', label: '助手', text: '结论：这些技能有用。', final: true }
+      ] }
+  ],
+  stats: { rounds: 1, toolCalls: 1, inputTokens: 1200, outputTokens: 300, durationMs: 2400 }
+} } });
+await wait(30);
+const trailList = document.querySelector('#trailList');
+check('the trajectory page renders the stored turn', /第 1 轮/.test(trailList.textContent), trailList.textContent.slice(0, 80));
+check('the trajectory page shows the user step', /这些技能有用吗/.test(trailList.textContent));
+check('the trajectory page shows the context step', /知识库 · 手册/.test(trailList.textContent));
+check('hidden step detail removes tool rows', !document.querySelector('#trailList .tsrow.k-tool'));
+check('the stats strip counts turns and calls',
+  /1 轮/.test(document.querySelector('#trailStats').textContent) &&
+  /1 次调用/.test(document.querySelector('#trailStats').textContent),
+  document.querySelector('#trailStats').textContent);
+
+window.eval("savePrefs({ stepDetail: 'detailed', collapsedReply: 'final' })");
+await wait(10);
+check('detailed step detail brings tool rows back', !!document.querySelector('#trailList .tsrow.k-tool'));
+check('collapsed reply keeps only the final assistant text',
+  /结论：这些技能有用/.test(trailList.textContent) && !/先说计划/.test(trailList.textContent),
+  trailList.textContent.slice(0, 120));
+
+window.eval("savePrefs({ collapsedReply: 'all', collapseSteps: 'answer' })");
+await wait(10);
+check('collapsed steps close the finished turn', document.querySelector('#trailList details.tturn')?.open === false);
+
+// 搜索会过滤到命中的轮次，并说明过滤了多少。
+const filterInput = document.querySelector('#trailFilter');
+filterInput.value = 'list_dir';
+filterInput.dispatchEvent(new window.Event('input', { bubbles: true }));
+await wait(20);
+check('the trajectory search keeps matching turns', /list_dir/.test(trailList.textContent));
+filterInput.value = '完全不存在的词';
+filterInput.dispatchEvent(new window.Event('input', { bubbles: true }));
+await wait(20);
+check('a search with no hit says so', /没有匹配的步骤/.test(trailList.textContent), trailList.textContent.slice(0, 80));
+filterInput.value = '';
+filterInput.dispatchEvent(new window.Event('input', { bubbles: true }));
+await wait(20);
+
+// 清空不是"清掉页面"，而是删掉宿主那一份。
+window.eval("window.confirm = () => true");
+document.querySelector('#trailClear').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+await wait(20);
+check('clearing the trajectory asks the host to delete it',
+  trailSent.some(message => message && message.type === 'trajectory.clear'),
+  JSON.stringify(trailSent.map(m => m.type)));
+
+// 进入轨迹页要先向宿主要一次，否则换一份对话就还在看上一份。
+trailSent.length = 0;
+window.eval("setPage('chat'); setPage('trail')");
+await wait(20);
+check('opening the trajectory page asks the host for the saved trace',
+  trailSent.some(message => message && message.type === 'trajectory.get'),
+  JSON.stringify(trailSent.map(m => m.type)));
+
+window.eval("setPage('chat'); savePrefs({ stepDetail: 'detailed', collapsedReply: 'all', collapseSteps: 'answer', busySend: 'queue', fontSize: 14, theme: 'auto' })");
 
 console.log(failures === 0 ? '\nALL PASS' : `\n${failures} FAILED`);
 dom.window.close();

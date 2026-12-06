@@ -62,6 +62,14 @@ Copy-Item "$env:USERPROFILE\.workbuddy\binaries\node\versions\22.22.2-6\LICENSE"
 
 `OrbytideUI.csproj` 把 `licenses\**` 与根目录 `LICENSE` 复制到发布目录（后者改名为 `LICENSE.txt`）。升级任何依赖后请检查上表版本号是否仍然对得上——版本号写在文本旁边的表格里，不写进代码。
 
+## 界面参考：DeepSeek Harness（MIT）
+
+`licenses\deepseek-harness-LICENSE.txt` 是 `deepseek-ai/deepseek-harness`（MIT，Copyright (c) 2026 DeepSeek）的许可全文，从上游 `LICENSE` 原样取回。
+
+本程序**没有复制它的源码**：那是一个 Electron/TypeScript 应用，整体并入会再引入一套 WebView2 与主题。被采用的是公开可见的**信息组织方式**——「通用设置」的分组与命名、轨迹页按轮次列出系统/用户/上下文/助手/工具的写法。实现全部是本仓库的 C# 与 JS（`prototype/Trajectory.cs`、`web/js/chat.js` 的轨迹渲染）。
+
+保留这份许可是为了在归属上不留含糊：一旦将来真的搬运了它的代码，MIT 要求的那份文本已经在包里。
+
 ## 还缺什么
 
 - 发行包里的 `prompts\` 是提示词数据，不涉及第三方版权。

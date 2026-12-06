@@ -47,6 +47,7 @@ const PANEL_EVENTS = new Set([
   'anything.embedding',
   'anything.embedding.progress',
   'anything.search',
+  'trajectory.state',
 ]);
 
 function isPanelEvent(type) { return PANEL_EVENTS.has(type); }
@@ -64,6 +65,7 @@ function handlePanelEvent(type, payload) {
       if (payload.needsRestart) state.embeddingNeedsRestart = true;
       else if (payload.ok) state.embeddingNeedsRestart = false;
       if (!$('#settingsScrim').hidden && !$('#paneGeneral').hidden) renderEmbedding();
+      renderKbEmbed();
       break;
     case 'settings.embedding.diagnostic':
       state.embeddingTest = payload;
@@ -78,6 +80,7 @@ function handlePanelEvent(type, payload) {
       if (payload.permissionConfirm !== undefined) state.permissionConfirm = !!payload.permissionConfirm;
       if (payload.developerMode !== undefined) applyDeveloperMode(!!payload.developerMode);
       state.approvedTools = payload.approvedTools || [];
+      if (payload.version) state.version = payload.version;
       // A provider can carry hundreds of models. Rebuilding every settings row takes long
       // enough to freeze an answer that is still streaming, so only pay that cost when the
       // settings scrim is actually open; the top bar is cheap and always follows.
@@ -337,6 +340,17 @@ function handlePanelEvent(type, payload) {
     case 'anything.embedding.progress':
       kbOnRebuildProgress(payload);
       break;
+    case 'trajectory.state':
+      state.trajectory = {
+        conversationId: payload.conversationId || '',
+        title: payload.title || '',
+        turns: payload.turns || [],
+        stats: payload.stats || {}
+      };
+      // 落盘之后，页面上"本轮进行中"的那些临时记录就该让位给磁盘里的事实。
+      if (trail.length) { trail.length = 0; trailSeq = 0; }
+      if (state.page === 'trail') renderTrail();
+      break;
     case 'anything.documents':
       if (payload.ok) {
         state.kbDocs = payload.items || [];
@@ -348,6 +362,7 @@ function handlePanelEvent(type, payload) {
         const alive = new Set(state.kbDocs.map(doc => doc.location));
         state.kbDocSelected = state.kbDocSelected.filter(location => alive.has(location));
         renderDocList();
+        renderKbFolders();
       } else showToast(payload.error?.message || '读取文档库失败');
       break;
     case 'anything.documents.members':

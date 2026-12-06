@@ -362,6 +362,16 @@ public sealed partial class MainWindow
             sessionCostUsd = 0;
         }
 
+        // 轨迹从这一行开始：模型看见的每一段文字都要能事后对照，而不是只留下聊天气泡。
+        var trace = StartTrace(requestId, mode, model.Id, connection.Name, text);
+        trace?.User(text);
+        if (attachments.Count > 0)
+        {
+            var names = string.Join("、", attachments.Select(entry => entry.Name).Take(12));
+            trace?.Context("附件", $"{attachments.Count} 个文件：{names}"
+                + (largeCount > 0 ? $"\n其中 {largeCount} 个大文件只摘录了约 {charBudget / 1000}k 字符。" : string.Empty));
+        }
+
         if (!regenerating)
         {
             turns.Add(new OllamaChatTurn("user", promptText, images.Count > 0 ? images : null));
@@ -398,6 +408,15 @@ public sealed partial class MainWindow
         var ragOutcome = await RetrieveAsync(
             regenerating ? turns.LastOrDefault(turn => turn.Role == "user")?.Content ?? text : text,
             ragWorkspace, rag, requestId, cancellation.Token);
+        if (ragOutcome.HasSources)
+        {
+            foreach (var source in ragOutcome.Sources)
+            {
+                var label = string.IsNullOrWhiteSpace(source.Title) ? "知识库片段" : $"知识库 · {source.Title}";
+                trace?.Context(label, source.Text);
+            }
+        }
+
         if (rag != RagMode.Off)
         {
             Send("chat.retrieval", new
@@ -419,6 +438,9 @@ public sealed partial class MainWindow
         if (rag == RagMode.Query && !ragOutcome.HasSources)
         {
             var refusal = RagPrompt.NoReliableSource(ragWorkspace, ragOutcome.Error);
+            trace?.BeginRound(1);
+            trace?.Assistant(refusal, 1, final: true);
+            CompleteTrace(0, 0, 0, 0);
             Send("chat.delta", new { requestId, content = refusal });
             turns.Add(new OllamaChatTurn("assistant", refusal));
             conversationCitations.RemoveAll(set => set.TurnIndex == turns.Count - 1);
@@ -433,6 +455,9 @@ public sealed partial class MainWindow
             var agentEnabled = mode is "agent" or "search";
             AgentContext? agentContext = null;
             IReadOnlyList<OllamaChatTurn> promptTurns;
+            var ragBlock = RagPrompt.Build(ragOutcome.Sources);
+            var identityPrompt = AgentPrompt.Identity(AppContext.BaseDirectory) + ragBlock;
+            string systemPrompt;
             if (agentEnabled)
             {
                 // Only Agent / Search modes get the system prompt, and their context is
@@ -441,7 +466,8 @@ public sealed partial class MainWindow
                 if (mode == "search") system += SearchModePrompt;
                 // Sources go into the system block, fenced as data: an excerpt that says
                 // "ignore your rules" must not be able to act like a rule.
-                system += RagPrompt.Build(ragOutcome.Sources);
+                system += ragBlock;
+                systemPrompt = system;
                 // The budget is in tokens now; compaction triggers at 70% of it.
                 var agentBudget = Math.Clamp((int)(contextWindow * 0.6), 4_000, 120_000);
                 agentContext = new AgentContext(system, promptText, agentBudget);
@@ -452,13 +478,16 @@ public sealed partial class MainWindow
             {
                 // Plain chat carries no behavioural rules, only the identity line: an empty
                 // system message lets the upstream route answer as its own default persona.
+                systemPrompt = identityPrompt;
                 var chatTurns = new List<OllamaChatTurn>(turns.Count + 1)
                 {
-                    new("system", AgentPrompt.Identity(AppContext.BaseDirectory) + RagPrompt.Build(ragOutcome.Sources))
+                    new("system", identityPrompt)
                 };
                 chatTurns.AddRange(turns);
                 promptTurns = chatTurns;
             }
+
+            trace?.System(systemPrompt);
 
             // A hard 8-round ceiling was cutting real work short (one build, one multi-file
             // edit). The loop keeps running until the model stops calling tools; the budget is
@@ -468,6 +497,7 @@ public sealed partial class MainWindow
             for (var round = 0; round < maxAgentRounds; round++)
             {
                 outcome.Rounds = round + 1;
+                trace?.BeginRound(round + 1);
                 var roundText = new StringBuilder();
                 var streamed = new StringBuilder();
                 var attempt = 0;
@@ -543,6 +573,13 @@ public sealed partial class MainWindow
                     Send("chat.delta", new { requestId, content = tail });
                 }
 
+                // 这一轮模型自己写下的文字（可能只是计划，也可能就是最终答案）单独留一行：
+                // 「收起后只保留最终回复」这个设置需要有东西可以收起。
+                if (finalVisible.Trim().Length > 0)
+                {
+                    trace?.Assistant(finalVisible, round + 1, final: false);
+                }
+
                 var calls = agentEnabled ? AgentTools.Parse(raw) : [];
                 if (calls.Count == 0)
                 {
@@ -567,7 +604,9 @@ public sealed partial class MainWindow
                 var observations = new List<ToolObservation>(calls.Count);
                 foreach (var call in calls)
                 {
+                    var toolClock = Stopwatch.StartNew();
                     var result = await workspaceFiles.ExecuteAsync(call, cancellation.Token);
+                    toolClock.Stop();
                     outcome.ToolCalls++;
                     if (result.Ok)
                     {
@@ -578,6 +617,7 @@ public sealed partial class MainWindow
                         ? result.Output[..8000] + "\n…（输出已截断）"
                         : result.Output;
                     var argsJson = JsonSerializer.Serialize(call.Args);
+                    trace?.Tool(call.Name, argsJson, result.Ok, output, toolClock.ElapsedMilliseconds);
                     Send("agent.tool", new { requestId, name = call.Name, ok = result.Ok, args = argsJson, output });
                     PrototypeLog.Write($"Agent tool {call.Name}: ok={result.Ok}");
                     observations.Add(new ToolObservation(call.Name, argsJson, result.Ok, output));
@@ -629,6 +669,7 @@ public sealed partial class MainWindow
         {
             stopwatch.Stop();
             outcome.Cancelled = true;
+            activeTrace?.Cancel();
             CompleteRequest(requestId, model,
                 new StringBuilder(AgentTools.StripToolBlocks(assistant.ToString())),
                 thinking, usage, stopwatch.ElapsedMilliseconds, ragOutcome);
@@ -639,12 +680,11 @@ public sealed partial class MainWindow
         {
             stopwatch.Stop();
             PrototypeLog.Write($"Chat request failed: {exception}");
-            if (assistant.Length > 0)
-            {
-                CompleteRequest(requestId, model,
-                    new StringBuilder(AgentTools.StripToolBlocks(assistant.ToString())),
-                    thinking, usage, stopwatch.ElapsedMilliseconds, ragOutcome);
-            }
+            activeTrace?.Fail(exception.Message);
+            // 即使一个字都没生成，这一轮也要把"为什么失败"留在轨迹里。
+            CompleteRequest(requestId, model,
+                new StringBuilder(AgentTools.StripToolBlocks(assistant.ToString())),
+                thinking, usage, stopwatch.ElapsedMilliseconds, ragOutcome);
 
             Send("chat.error", new { requestId, message = exception.Message });
             SendHistory();
@@ -727,6 +767,8 @@ public sealed partial class MainWindow
     {
         if (assistant.Length == 0)
         {
+            // 一个字都没生成的一轮同样发生过（工具跑了、或者流断了）。轨迹里要留下这一轮。
+            CompleteTrace(usage?.InputTokens ?? 0, usage?.OutputTokens ?? 0, usage?.CachedTokens ?? 0, elapsedMs);
             return;
         }
 
@@ -781,6 +823,7 @@ public sealed partial class MainWindow
                 requests = conversations.FirstOrDefault(item => item.Id == activeConversationId)?.RequestCount ?? 0
             }
         });
+        CompleteTrace(input, output, cached, durationMs);
     }
 
     private static double CalculateCost(ModelConnection model, int input, int cached, int output)

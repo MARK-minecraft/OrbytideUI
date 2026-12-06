@@ -320,6 +320,12 @@ public sealed partial class MainWindow
                 case "chat.compact":
                     await CompactConversationAsync(GetString(message, "requestId"));
                     break;
+                case "trajectory.get":
+                    GetTrajectory(message);
+                    break;
+                case "trajectory.clear":
+                    ClearTrajectory(message);
+                    break;
                 case "chat.send":
                     await SendChatAsync(
                         GetString(message, "text"),
