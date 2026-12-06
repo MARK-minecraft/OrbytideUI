@@ -47,6 +47,13 @@
 .attchips{display:flex;flex-wrap:wrap;gap:6px;margin-top:9px}
 .attchips span{display:inline-flex;align-items:center;gap:5px;padding:3px 9px;border:1px solid var(--line);border-radius:999px;font-size:10px;color:var(--fg2)}
 .attchips img{width:17px;height:17px;object-fit:cover;border-radius:4px}
+/* 工具调用在聊天区里是"这一段做了什么"，不是第二份轨迹：只给名字与成败，
+   点开看输出的活留给轨迹页。 */
+.toolstrip{display:flex;flex-wrap:wrap;gap:6px;margin:-2px 0 10px 26px}
+.toolchip{padding:2px 7px;border:1px solid var(--line);border-radius:999px;
+  font:10px var(--mono);color:var(--fg2);background:var(--surface)}
+.toolchip.bad{border-color:#f28b8255;color:#f28b82}
+.msgmeta{margin-top:6px;font:10px var(--mono);color:var(--fg3)}
 #dropOverlay{position:fixed;inset:0;z-index:120;display:grid;place-items:center;background:color-mix(in srgb,var(--accent) 14%,rgba(0,0,0,.32));backdrop-filter:blur(3px);pointer-events:none}
 #dropOverlay[hidden]{display:none}
 .drop-card{padding:30px 46px;border:2px dashed var(--accent);border-radius:20px;background:var(--surface);box-shadow:0 18px 60px rgba(0,0,0,.24);text-align:center}
@@ -395,6 +402,9 @@ body:not([data-developer="1"]) #modeHint { display: none; }
 .tmore summary{cursor:pointer;list-style:none;color:var(--fg2);font-size:11.5px}
 .tmore summary::-webkit-details-marker{display:none}
 .tsms{padding-top:2px;font:10px var(--mono);color:var(--fg3);white-space:nowrap}
+/* 首字延迟是这一层唯一的"模型侧指标"：给它一点颜色，和纯计数的灰字区分开。 */
+.tttft{padding:1px 5px;border-radius:4px;background:color-mix(in srgb,var(--accent) 14%,transparent);
+  color:color-mix(in srgb,var(--accent) 82%,var(--fg));font:10px var(--mono);white-space:nowrap}
 .trail-filternote{padding:2px 2px 8px;font:10.5px var(--mono);color:var(--fg3)}
 .trail-empty{display:grid;gap:6px;max-width:640px;padding:26px 4px}
 .trail-empty b{font-size:13px}

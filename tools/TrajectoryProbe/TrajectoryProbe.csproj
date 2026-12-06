@@ -18,5 +18,8 @@
          behave differently in the product. -->
     <Compile Include="..\..\prototype\Trajectory.cs" Link="Trajectory.cs" />
     <Compile Include="..\..\prototype\SessionStore.cs" Link="SessionStore.cs" />
+    <!-- 25 阶段：会话日志底层（白盒移植自 DeepSeek Harness）。探针必须编译产品代码本身，
+         否则"探针绿、产品红"只是时间问题。 -->
+    <Compile Include="..\..\prototype\Session\*.cs" Link="Session\%(Filename)%(Extension)" />
   </ItemGroup>
 </Project>

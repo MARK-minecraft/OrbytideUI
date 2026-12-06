@@ -41,6 +41,7 @@ export type HostEvent =
   | "chat.retry.denied"
   | "chat.started"
   | "chat.thinking"
+  | "chat.transcript"
   | "chat.usage"
   | "compact.done"
   | "compact.error"
@@ -132,6 +133,7 @@ export type HostCommand =
   | "chat.regenerate"
   | "chat.retry"
   | "chat.send"
+  | "chat.transcript.get"
   | "client.error"
   | "conversation.archive"
   | "conversation.delete"
@@ -227,6 +229,7 @@ export interface HostPayloads {
   "chat.retry.denied": { message?: unknown; requestId?: unknown; };
   "chat.started": { attachments?: unknown; budgetEstimated?: unknown; connectionName?: unknown; conversationId?: unknown; maxInputTokens?: unknown; model?: unknown; text?: unknown; title?: unknown; };
   "chat.thinking": { content?: unknown; requestId?: unknown; };
+  "chat.transcript": { conversationId?: unknown; entries?: unknown; reason?: unknown; source?: unknown; };
   "chat.usage": { cachedTokens?: unknown; costUsd?: unknown; inputTokens?: unknown; local?: unknown; outputTokens?: unknown; tokensPerSecond?: unknown; totals?: unknown; };
   "compact.done": { afterTokens?: unknown; costUsd?: unknown; inputTokens?: unknown; local?: unknown; outputTokens?: unknown; priced?: unknown; totals?: unknown; };
   "compact.error": { message?: unknown; requestId?: unknown; };
@@ -319,6 +322,7 @@ export interface CommandPayloads {
   "chat.regenerate": { requestId?: unknown; mode?: unknown; };
   "chat.retry": { requestId?: unknown; mode?: unknown; };
   "chat.send": { attachmentIds?: unknown; mode?: unknown; rag?: unknown; requestId?: unknown; text?: unknown; workspace?: unknown; };
+  "chat.transcript.get": { conversationId?: unknown; };
   "client.error": { message?: unknown; };
   "conversation.archive": { id?: unknown; archived?: unknown; };
   "conversation.delete": { id?: unknown; };

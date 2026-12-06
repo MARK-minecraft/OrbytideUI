@@ -971,3 +971,56 @@ tools/run-tests.ps1                    1031 checks passed in 137.7s
   同版本的**已构建产物**。所以准确说法是"接缝完成、对着真运行时验证过"，"源码级 fork"仍是待办。
 - `chat.compact` 与 RAG 注入没接给 dsh：两条压缩链路同时开会变成两个写者。
 - dsh 模式没有把本应用的权限表映射过去，工具确认不弹窗——设置页已如实写明。
+
+## 2026-12-06 20:55 白盒复用：把 dsh 的会话日志与计时流搬进来，聊天也换到这条日志上
+
+用户的要求很直接：**把轨迹记录、事件流那部分源码抠出来贴进项目，轨迹与聊天底层留下，嵌进界面**。
+
+### 一、先确认能搬什么
+
+上游是 TypeScript，我们是 C#：`.ts` 贴不进 `.cs`。所以做的是逐语义移植，来源与对照写在
+`SESSION_LOG.md`，每个文件头标上游路径与 MIT 指向。搬的是**存储契约**，不是文本。
+
+### 二、搬进来的（新增 `prototype/Session/`，6 个文件）
+
+| 文件 | 来源 | 搬的是什么 |
+|---|---|---|
+| `SessionFormat.cs` | `types.ts`、`filename.ts`、`json.ts` | 头行字段、版本 4、`session.vN.jsonl` 命名 |
+| `SessionEvent.cs` | `types.ts`、`known-event-types.ts` | 事件信封、`surfaceOp`、66 条词汇表、`ignorable` 拒绝策略 |
+| `AssistantStream.cs` | `llm/src/assistant-stream.ts` | 增量压缩（`time0`/`dt[]`/`texts[]`）、展开、TTFT |
+| `SessionLog.cs` | `session.ts`、`persistence-jsonl/format.ts`、`repair.ts` | 追加即提交、`seq` 连号、截断尾只丢不补 |
+| `SessionSurface.cs` | `core/session/src/surface.ts` | surface 折叠、`replace` 遮蔽声明校验、消息推导 |
+| `SessionChat.cs` | （我们的投影） | 日志 → 聊天气泡条目 |
+
+### 三、聊天也换了
+
+- `TrajectoryStore.Record` 不再读写 `trace.json`，而是把一轮投影成一批事件追加进日志。
+- 新增 `chat.transcript`：宿主从日志推导气泡（含工具 chip 与首字延迟），界面在**打开对话/启动**时重画。
+  `reason=turn` 的推送只更新缓存——刚流完的气泡带着引用角标与操作按钮，重画会把它们丢掉。
+- 轨迹页的助手步骤多两个数字：「首字 820 ms · 37 增量」，来自磁盘上的计时流。
+- 升级兼容：没有新日志但留有 `trace.json` 的对话，照旧读得出来。
+
+### 四、三个真缺陷（探针红过，已修）
+
+1. `seq` 与 `events.Count` 混用：跳过一个 `ignorable` 事件后，整份日志被判"不连号"。改为独立 `nextSeq`。
+2. `JsonNode.ToJsonString(options)` 缺 `TypeInfoResolver`，第一次追加就抛；补上并显式 `UnsafeRelaxedJsonEscaping`。
+3. token 没进日志（`0/0`）：原实现给每条助手消息写 `usage:0`。改为把整轮合计挂在最后一条助手消息上。
+
+### 五、基线
+
+```
+dotnet build -c Debug / Release        0 警告 0 错误
+tools/IpcGen                           81 events / 101 commands
+tools/TrajectoryProbe                  53 项（原 26）
+tools/WebProbe                         339 项（新增 [20] 7 项）
+tools/run-tests.ps1                    1067 checks passed in 120.7s
+```
+
+### 六、还没做
+
+- **请求装配仍用 `chat.json` 的 turns**：图片、附件、引用都在那一份里。`deriveMessages()` 已能产出
+  等价消息序列，切过去是下一步。
+- **没有写入 `replace` 压缩替换**：折叠与校验实现了，产品里还没有路径用它。
+- **没有代际迁移链**：只读 v4，读到更老的明确拒绝。
+- 真实渲染仍未复看（本会话 WebView2 调试目标不可用）：需要你打开 exe 看轨迹页的「首字/增量」与
+  重启后的聊天气泡。

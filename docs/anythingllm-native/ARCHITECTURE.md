@@ -437,3 +437,30 @@ ChatPipeline.SendChatAsync ── chat.started（先给用户"开始"的信号�
 **代价**：dsh 模式下回答整段出现、工具确认不弹本应用的窗、图片附件进不去。这三条都写在设置页里，而不是等着用户自己发现。把 dsh 设成默认会掩盖这些代价，所以默认值不动。
 
 **为什么不"源码级 fork"到底**：fork 的价值是能改、能重放、能跟上 n-1。目前补丁数是 0——桥全部在宿主侧，上游一行没动。在 Windows 上把 424 个包 `pnpm install && build` 跑通是另一笔工，且它换不来上面任何一条产品能力；真要走，路径写在 `DSH_ENGINE.md` 第六节。
+
+### ADR-0020 聊天与轨迹共用一条事件日志；白盒复用是逐语义移植，不是文本粘贴
+
+**背景**：用户要求把 DeepSeek Harness 的"轨迹记录 + 事件流 + 聊天底层"抠出来用。上游是 TypeScript，
+本应用是 C#/WPF——把 `.ts` 贴进 `.cs` 不存在。而在此之前，聊天气泡来自 `chat.json` 的手写轮次表，
+轨迹另存 `trace.json`：两份记录各自演化，压缩改了一份忘了另一份，就是"统计有轮次、正文却空"那类错。
+
+**决定**：
+
+1. 落盘换成上游的会话日志模型：`sessions/<folder>/session.v4.jsonl`，头行 + 事件信封 + `seq` 连号 +
+   `surfaceOp` + `ignorable`。清单与规则见 `SESSION_LOG.md`。
+2. 计时流照搬 `assistant-stream.ts`：每一条增量带真实时间压进 `assistant/message.stream`，
+   TTFT 与节奏从这份记录算，不靠界面上计时器估算。
+3. **轨迹与聊天都从这条日志推导**：`TrajectoryDocument` 与 `ChatEntry[]` 都是视图，
+   `chat.transcript` 推送的是 `SessionChat.Transcript(log)`。没有第二份聊天记录。
+4. 消息历史用 `surface` 推导（`append`/`replace` + `sourceEventSeqs`），为将来的压缩替换留好位置：
+   被摘要吸收的消息从推导结果里消失，但事件仍在磁盘上，可审计。
+
+**代价**：
+
+- 一轮一个批次 append（不是逐事件），生成中被杀的这一轮不进日志。
+- 只读 v4，没带代际迁移链；读到 v2/v3 的会话会明确拒绝而不是尽力读。
+- 请求装配仍用 `chat.json` 的 `turns`（图片/附件/引用都在那一份里）。`deriveMessages()` 已经能
+  产出等价的消息序列，但把装配整体切过去是下一步，不是这一步。
+
+**为什么不"源码级 fork"**：桥在宿主侧，上游补丁 0 文件 0 行；把 424 个包 vendor 进仓库换不来
+任何一条产品能力，只换来每两周跟一次上游的工。

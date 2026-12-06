@@ -145,6 +145,9 @@ public sealed partial class MainWindow
             }
         });
         SendHistory();
+        // 打开一条对话时把日志推导出的气泡一起推过去：界面优先画这一份，
+        // conversation.opened 里的 turns 只作为旧数据的兜底。
+        SendChatTranscript(reason: "open");
     }
 
     private void DeleteConversation(string id)

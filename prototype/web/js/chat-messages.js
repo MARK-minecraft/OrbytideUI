@@ -86,6 +86,55 @@ function showEmpty() {
   $('#devStatus').textContent = '';
   renderContextChip();
 }
+/* ---------- 从事件日志重画聊天记录 ---------- */
+/* 这一份不是"另一份聊天记录"：它由宿主的 session.v4.jsonl 推导而来（dsh 的 surface），
+   和轨迹页读的是同一串事件。生成中不重画——正在流的那条还没提交，重画会把它抹掉。 */
+function renderTranscript(entries) {
+  const host = $('#messages');
+  if (!host) return false;
+  if (requestId) return false;            // 正在生成：等这一轮提交后再画
+  if (!Array.isArray(entries) || !entries.length) return false;
+
+  host.replaceChildren();
+  let tools = [];
+  const flushTools = () => {
+    if (!tools.length) return;
+    const strip = document.createElement('div');
+    strip.className = 'toolstrip';
+    tools.forEach(entry => {
+      const chip = document.createElement('span');
+      chip.className = `toolchip${entry.ok === false ? ' bad' : ''}`;
+      chip.title = entry.text ? String(entry.text).slice(0, 200) : '';
+      chip.textContent = `${entry.ok === false ? '✕' : '✓'} ${entry.toolName || 'tool'}`;
+      strip.append(chip);
+    });
+    host.append(strip);
+    tools = [];
+  };
+
+  entries.forEach(entry => {
+    if (entry.role === 'tool') { tools.push(entry); return; }
+    flushTools();
+    // 检索片段/附件摘录在轨迹页里看：它们不是用户说的话，画成气泡会改变对话的意思。
+    if (entry.role === 'context') return;
+    if (!String(entry.text || '').trim()) return;
+    const body = appendMessage(entry.role === 'user' ? 'user' : 'assistant', entry.text);
+    const row = body.closest('.message');
+    const meta = [];
+    if (Number.isFinite(Number(entry.ttftMs))) meta.push(`首字 ${fmtMs(entry.ttftMs)}`);
+    if (Number(entry.deltaCount) > 0) meta.push(`${Number(entry.deltaCount)} 增量`);
+    if (meta.length && row) {
+      const line = document.createElement('div');
+      line.className = 'msgmeta';
+      line.textContent = `${entry.at ? entry.at + ' · ' : ''}${meta.join(' · ')}`;
+      row.append(line);
+    }
+  });
+  flushTools();
+  showChat();
+  return true;
+}
+
 function appendMessage(role, text = '', attachments = []) {
   const row = document.createElement('article');
   row.className = `message ${role}`;

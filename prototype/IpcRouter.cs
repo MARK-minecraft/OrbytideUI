@@ -45,6 +45,9 @@ public sealed partial class MainWindow
                         crashLog = startupCrashLog ?? string.Empty,
                         dataRoot
                     });
+                    // 重启后先按日志恢复聊天气泡：这是"聊天底层换成事件流"之后，
+                    // 用户第一眼能验证的事——历史不是从另一份文件里读出来的。
+                    SendChatTranscript(reason: "open");
                     // The banner is a one-shot: acknowledge so a restart stops repeating it.
                     if (startupCrashLog is not null)
                     {
@@ -325,6 +328,9 @@ public sealed partial class MainWindow
                     break;
                 case "trajectory.get":
                     GetTrajectory(message);
+                    break;
+                case "chat.transcript.get":
+                    GetChatTranscript(message);
                     break;
                 case "trajectory.clear":
                     ClearTrajectory(message);

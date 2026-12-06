@@ -48,6 +48,7 @@ const PANEL_EVENTS = new Set([
   'anything.embedding.progress',
   'anything.search',
   'trajectory.state',
+  'chat.transcript',
 ]);
 
 function isPanelEvent(type) { return PANEL_EVENTS.has(type); }
@@ -352,6 +353,15 @@ function handlePanelEvent(type, payload) {
       // 落盘之后，页面上"本轮进行中"的那些临时记录就该让位给磁盘里的事实。
       if (trail.length) { trail.length = 0; trailSeq = 0; }
       if (state.page === 'trail') renderTrail();
+      break;
+    case 'chat.transcript':
+      // 宿主的聊天记录来自会话日志；只有日志里真有内容时才重画，
+      // 否则会把用户正在输入/正在流的内容清成空。
+      state.transcript = payload.entries || [];
+      if (payload.conversationId) state.transcriptConversation = payload.conversationId;
+      // 回合结束时（reason=turn）只更新缓存、不重画：那条刚流完的气泡带着引用角标与
+      // 操作按钮，重画会把它们丢掉。重画只发生在"打开一份对话/明确请求"的时候。
+      if (payload.reason !== 'turn' && state.transcript.length) renderTranscript(state.transcript);
       break;
     case 'anything.documents':
       if (payload.ok) {

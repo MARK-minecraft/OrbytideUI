@@ -26,6 +26,7 @@ AGPL 的核心义务是「拿到二进制的人也能拿到源码」。分发这
 | Node.js（`node.exe`） | 22.22.2 | MIT（含其捆绑组件声明） | `node/LICENSE` |
 | sing-box（`singbox\sing-box.exe`、`libcronet.dll`） | 1.14.x | GPL-3.0 及附加条款 | `sing-box/LICENSE.txt`、`GPL-3.0.txt` |
 | AnythingLLM 无头引擎（`services\anythingllm\server`、`collector`） | 1.20.0（源码内置） | MIT | `anythingllm/LICENSE` |
+| DeepSeek Harness 会话与流式模型（**逐语义移植**，见 `docs\anythingllm-native\SESSION_LOG.md`） | `@deepseek-ai/dsh@0.2.2-rc.5` | MIT | `deepseek-harness-LICENSE.txt` |
 | Microsoft.Data.Sqlite | 8.0.11 | MIT | `dotnet-runtime/LICENSE.txt`（同为 .NET Foundation 版权行） |
 | SQLitePCLRaw（`e_sqlite3`） | 2.1.6 | Apache-2.0 | `Apache-2.0.txt` |
 | UglyToad.PdfPig | 1.7.0-custom-5 | Apache-2.0 | `Apache-2.0.txt` |
@@ -68,7 +69,11 @@ Copy-Item "$env:USERPROFILE\.workbuddy\binaries\node\versions\22.22.2-6\LICENSE"
 
 本程序**没有复制它的源码**：那是一个 Electron/TypeScript 应用，整体并入会再引入一套 WebView2 与主题。被采用的是公开可见的**信息组织方式**——「通用设置」的分组与命名、轨迹页按轮次列出系统/用户/上下文/助手/工具的写法。实现全部是本仓库的 C# 与 JS（`prototype/Trajectory.cs`、`web/js/chat.js` 的轨迹渲染）。
 
-保留这份许可是为了在归属上不留含糊：一旦将来真的搬运了它的代码，MIT 要求的那份文本已经在包里。
+25 阶段起，会话日志、surface 推导与计时流（`prototype\Session\` 六个文件）是按 MIT 许可
+**逐语义移植**的 DeepSeek Harness 源码：事件词汇表、连号契约、`assistant-stream.ts` 的压缩规则、
+截断修复与「未知必填事件整份拒绝」都来自上游。TypeScript 与 C# 类型系统不同，所以不是文本粘帖，
+但来源与条款必须写明：每个移植文件头都有来源路径与许可指引，`deepseek-harness-LICENSE.txt` 是上游
+MIT 全文。上游一行代码没有随包分发（运行时是 npm 上的构建产物，不装进安装目录）。
 
 ## 还缺什么
 

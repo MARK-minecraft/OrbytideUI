@@ -177,6 +177,14 @@ function traceStepHtml(step) {
   if (kind === 'assistant' && state.prefs.collapsedReply === 'final' && !step.final) return '';
   const label = kind === 'tool' ? (step.name || 'tool') : STEP_LABELS[kind];
   const time = step.ms ? `<span class="tsms">${fmtMs(step.ms)}</span>` : '';
+  // 首字与增量来自落盘的计时流（assistant/message.stream），不是估算：
+  // 首字回答"等了多久"，增量回答"是流畅还是卡顿"。
+  const ttft = kind === 'assistant' && Number.isFinite(Number(step.ttftMs))
+    ? `<span class="tttft" title="从请求发出到第一个 token 落地">首字 ${fmtMs(step.ttftMs)}</span>`
+    : '';
+  const deltas = kind === 'assistant' && Number(step.deltaCount) > 0
+    ? `<span class="tsms" title="模型真实吐出的增量个数">${Number(step.deltaCount)} 增量</span>`
+    : '';
   const bad = kind === 'tool' && step.ok === false;
   let body = '';
   if (kind === 'tool') {
@@ -193,7 +201,7 @@ function traceStepHtml(step) {
   return `<div class="tsrow k-${kind}${bad ? ' bad' : ''}">
     <span class="tk">${esc(label)}</span>
     <div class="tval">${body || '<span class="muted">（空）</span>'}</div>
-    ${time}
+    ${ttft}${deltas}${time}
   </div>`;
 }
 

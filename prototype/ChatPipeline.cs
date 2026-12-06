@@ -447,6 +447,8 @@ public sealed partial class MainWindow
         {
             var refusal = RagPrompt.NoReliableSource(ragWorkspace, ragOutcome.Error);
             trace?.BeginRound(1);
+            // 拒答是宿主写的话，但它确实被送到了界面：按同一条流记录，时长与节奏才不会缺一格。
+            trace?.Delta(refusal);
             trace?.Assistant(refusal, 1, final: true);
             CompleteTrace(0, 0, 0, 0);
             Send("chat.delta", new { requestId, content = refusal });
@@ -521,6 +523,8 @@ public sealed partial class MainWindow
                             if (!string.IsNullOrEmpty(delta.Thinking))
                             {
                                 thinking.Append(delta.Thinking);
+                                // 推理增量也带时间进压缩流：思考了多久与写了多久是两件事。
+                                trace?.ThinkingDelta(delta.Thinking);
                                 Send("chat.thinking", new { requestId, content = delta.Thinking });
                             }
 
@@ -536,6 +540,8 @@ public sealed partial class MainWindow
                                     var tail = safe[streamed.Length..];
                                     streamed.Append(tail);
                                     assistant.Append(tail);
+                                    // 每个可见增量推进一次计时流：轨迹里的 TTFT 与节奏就是从这里来的。
+                                    trace?.Delta(tail);
                                     Send("chat.delta", new { requestId, content = tail });
                                 }
                             }
@@ -578,6 +584,7 @@ public sealed partial class MainWindow
                 {
                     var tail = finalVisible[streamed.Length..];
                     assistant.Append(tail);
+                    trace?.Delta(tail);
                     Send("chat.delta", new { requestId, content = tail });
                 }
 

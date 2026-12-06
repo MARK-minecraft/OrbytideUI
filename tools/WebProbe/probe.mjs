@@ -1265,9 +1265,9 @@ window.handleMessage({ data: { type: 'trajectory.state', payload: {
         { kind: 'system', label: '系统提示词', text: '你是助手，先搜索再回答。' },
         { kind: 'user', label: '用户', text: '这些技能有用吗' },
         { kind: 'context', label: '知识库 · 手册', text: '片段正文' },
-        { kind: 'assistant', label: '助手', text: '先说计划：我会列目录', final: false },
+        { kind: 'assistant', label: '助手', text: '先说计划：我会列目录', final: false, ttftMs: 1200, deltaCount: 12 },
         { kind: 'tool', name: 'list_dir', label: 'list_dir', args: '{"path":"."}', ok: true, text: 'a.md\nb.md', ms: 40 },
-        { kind: 'assistant', label: '助手', text: '结论：这些技能有用。', final: true }
+        { kind: 'assistant', label: '助手', text: '结论：这些技能有用。', final: true, ttftMs: 820, deltaCount: 37 }
       ] }
   ],
   stats: { rounds: 1, toolCalls: 1, inputTokens: 1200, outputTokens: 300, durationMs: 2400 }
@@ -1286,6 +1286,12 @@ check('the stats strip counts turns and calls',
 window.eval("savePrefs({ stepDetail: 'detailed', collapsedReply: 'final' })");
 await wait(10);
 check('detailed step detail brings tool rows back', !!document.querySelector('#trailList .tsrow.k-tool'));
+// 首字与增量来自宿主落盘的计时流；页面不显示它们，等于移植过来的那层没有出口。
+const trailNow = document.querySelector('#trailList');
+check('the trajectory page shows the first-token delay',
+  /首字 820 ms/.test(trailNow.textContent), trailNow.innerHTML.slice(0, 200));
+check('the trajectory page shows how many deltas arrived',
+  /37 增量/.test(trailNow.textContent), trailNow.innerHTML.slice(0, 240));
 check('collapsed reply keeps only the final assistant text',
   /结论：这些技能有用/.test(trailList.textContent) && !/先说计划/.test(trailList.textContent),
   trailList.textContent.slice(0, 120));
@@ -1364,6 +1370,52 @@ window.handleMessage({ data: { type: 'settings.state', payload: { chatEngine: 'n
 await wait(30);
 const afterSwitch = [...document.querySelectorAll('#paneGeneral [data-action="chatEngine"]')].find(b => b.dataset.engine === 'native');
 check('the selected engine follows the host, not the click', afterSwitch?.classList.contains('on') === true);
+
+console.log('\n[20] 聊天记录来自事件日志，而不是第二份手写轮次表');
+// 这一节断言的是"换掉聊天底层"之后用户能看见的结果：气泡、工具调用、首字延迟都从
+// chat.transcript（宿主由 session.v4.jsonl 推导）来，和轨迹页读同一串事件。
+window.eval("showEmpty(); setPage('chat'); requestId = '';");
+await wait(20);
+window.handleMessage({ data: { type: 'chat.transcript', payload: {
+  conversationId: 'c1', source: 'log', reason: 'open',
+  entries: [
+    { seq: 1, role: 'user', text: '这些技能有用吗', at: '17:30:01' },
+    { seq: 2, role: 'assistant', text: '先说计划：我会列目录', at: '17:30:03', ttftMs: 900, deltaCount: 5 },
+    { seq: 3, role: 'tool', toolName: 'list_dir', ok: true, text: 'a.md' },
+    { seq: 4, role: 'assistant', text: '结论：这些技能有用。', at: '17:30:05', ttftMs: 700, deltaCount: 21 }
+  ] } } });
+await wait(40);
+const thread = document.querySelector('#messages');
+check('the chat thread is rebuilt from the log',
+  thread.querySelectorAll('.message.user').length === 1
+  && thread.querySelectorAll('.message.assistant').length === 2,
+  `${thread.querySelectorAll('.message.user').length}/${thread.querySelectorAll('.message.assistant').length}`);
+check('the user question survives the rebuild', /这些技能有用吗/.test(thread.textContent));
+check('the final answer is the logged answer', /结论：这些技能有用/.test(thread.textContent));
+check('tool calls are visible in the chat, not only in the trajectory',
+  !!thread.querySelector('.toolchip') && /list_dir/.test(thread.textContent));
+check('first-token delay is shown on the answer bubble',
+  /首字 700 ms/.test(thread.textContent), thread.textContent.slice(-120));
+
+// 生成中收到记录不能重画：那条正在流的气泡还没提交，抹掉就是"打字打到一半消失"。
+const beforeBusy = thread.innerHTML;
+window.eval("requestId = 'busy-1'");
+window.handleMessage({ data: { type: 'chat.transcript', payload: {
+  conversationId: 'c1', source: 'log',
+  entries: [{ seq: 9, role: 'user', text: '这一条不该覆盖正在生成的气泡' }] } } });
+await wait(20);
+check('a transcript arriving mid-stream does not wipe the bubble',
+  thread.innerHTML === beforeBusy);
+window.eval("requestId = ''");
+// reason=turn 的推送只更新缓存：那条刚流完的气泡带着引用与操作，重画会丢掉它们。
+const beforeTurn = thread.innerHTML;
+window.handleMessage({ data: { type: 'chat.transcript', payload: {
+  conversationId: 'c1', source: 'log', reason: 'turn',
+  entries: [{ seq: 11, role: 'user', text: '回合结束不该重画' }] } } });
+await wait(20);
+check('a turn-end transcript updates the cache without repainting',
+  thread.innerHTML === beforeTurn && window.eval("state.transcript.length") === 1);
+window.eval("showEmpty();");
 
 console.log(failures === 0 ? '\nALL PASS' : `\n${failures} FAILED`);
 dom.window.close();

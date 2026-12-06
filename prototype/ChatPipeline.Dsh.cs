@@ -286,12 +286,16 @@ public sealed partial class MainWindow
             case DshEventKind.Text:
                 if (mapped.Text.Length == 0) return;
                 assistant.Append(mapped.Text);
+                // dsh 是提交点投影（整块到达），所以这里如实记成"一次增量"：
+                // 轨迹上它会显示成一条长 delta，而不是伪造出几十条逐字记录。
+                trace?.Delta(mapped.Text);
                 Send("chat.delta", new { requestId, content = mapped.Text });
                 break;
 
             case DshEventKind.Thinking:
                 if (mapped.Text.Length == 0) return;
                 thinking.Append(mapped.Text);
+                trace?.ThinkingDelta(mapped.Text);
                 Send("chat.thinking", new { requestId, content = mapped.Text });
                 break;
 

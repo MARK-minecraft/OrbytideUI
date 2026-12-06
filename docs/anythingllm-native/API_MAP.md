@@ -248,6 +248,12 @@ GET  /accepts                 支持的类型探测
 37. **dsh 运行时是 1.4 GB，且要求 Node ≥ 24.9**：不能随包分发，也不该悄悄降级——没装就让设置页说清楚缺什么、往哪放，而不是给一个点不动的开关。
 38. **同一份会话只能有一个写者**：dsh 的 session 文件跨进程独占。桥里对第二次并发调用直接拒绝并说明原因，排队只会让第二个调用在超时后才发现自己被吞。
 
+39. **`seq` 不等于 `events.Count`**：被 `ignorable` 跳过的事件仍然占着一个序号（它确实在日志里，只是这个版本读不懂）。用 `Count` 当"下一个序号"会在跳过一次之后把整份日志判成"不连号"——`SessionLog` 因此单独维护 `nextSeq`。
+40. **`JsonNode.ToJsonString(options)` 会把 options 标记为只读并要求显式解析器**：不设 `TypeInfoResolver` 会在第一次追加时抛 `must specify a TypeInfoResolver setting`。同时必须显式用 `UnsafeRelaxedJsonEscaping`，否则中文落盘成 `\u` 转义，`notepad` 打开就是天书。
+41. **出口白名单里 `SPAN` 没有 `title`**：轨迹上的"首字 820 ms"提示会被静默剥掉。属性丢失不会报错，只会让鼠标悬停什么都不发生——已把 `title` 加进 `SPAN`。
+42. **反序列化出来的视图不能当存储用**：上一版把整份 JSON 读出来改一改再写回，第二轮落盘就把第一轮步骤写成 `[]`。现在追加是唯一写操作，"每轮都在"由格式本身保证，而不是靠每处调用都记得别覆盖。
+
+
 
 ## 6. OrbytideUI 当前已封装（类型化）
 
@@ -363,6 +369,17 @@ GET  /accepts                 支持的类型探测
 `chatEngine` 只影响 Agent 与搜索：普通对话始终走原生流式，因为 dsh 没有逐 token 输出。
 切到 `dsh` 前宿主会先探测运行时；探测不到就回 `settings.error` 并保持原值——把用户切到一个
 只会报错的引擎上，比不让切更糟。
+
+### 6.5 25 阶段新增 IPC（会话日志 = 聊天与轨迹的单一真源）
+
+| 名称 | 方向 | 字段 |
+|---|---|---|
+| `chat.transcript` | ToWeb | `conversationId` / `entries[]{seq,role,text,at,toolName,ok,deltaCount,ttftMs}` / `reason`(`open`｜`turn`｜`request`) / `source`(`log`｜`empty`) |
+| `chat.transcript.get` | ToHost | `conversationId` |
+
+`chat.transcript` 的内容由 `session.v4.jsonl` 推导（`SessionChat.Transcript`），不是另存一份聊天记录。
+`reason` 决定界面行为：`open`/`request` 重画气泡，`turn` 只更新缓存——那一轮刚流完的气泡带着
+引用角标与操作按钮，重画会把它们丢掉。
 
 ## 7. 补丁清单（上游文件改动登记）
 

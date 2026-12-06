@@ -45,6 +45,9 @@ public sealed partial class MainWindow
         }
 
         SendTrajectoryState();
+        // 一轮落盘之后，聊天气泡也按日志重推一次：气泡与轨迹读的是同一份事件，
+        // 不会出现"轨迹里有、聊天里没有"这种两套记录才对得出来的差异。
+        SendChatTranscript(reason: "turn");
     }
 
     private void SendTrajectoryState(string? requestId = null)

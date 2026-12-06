@@ -139,7 +139,7 @@ const SAFE_ATTR = {
   DETAILS: ['class','open'],
   SUMMARY: ['class'],
   DIV: ['class','style'],
-  SPAN: ['class','style'],
+  SPAN: ['class','style','title'],
   P: ['class'],
   ARTICLE: ['class'],
   SECTION: ['class'],
