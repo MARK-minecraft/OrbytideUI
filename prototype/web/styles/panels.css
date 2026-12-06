@@ -350,3 +350,10 @@ body:not([data-developer="1"]) #modeHint { display: none; }
   .kb-docbar { grid-template-columns: minmax(0, 1fr); }
   .kb-docbar #kbDocFolder { grid-column: auto; }
 }
+
+/* ---- 重建索引（07）：一张卡，先说计划再动手 ---- */
+.kb-rebuild{margin:0 0 9px}
+.kb-rebuild-card{border:1px solid var(--line);border-radius:10px;padding:11px 12px;background:var(--surface-2,#fafafa)}
+.kb-rebuild-head{font-size:12px;font-weight:600;margin-bottom:6px}
+.kb-rebuild-actions{display:flex;gap:6px;margin-top:9px;flex-wrap:wrap}
+.kb-warn{color:#b26a00}

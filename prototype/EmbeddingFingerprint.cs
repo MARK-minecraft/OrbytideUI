@@ -53,12 +53,24 @@ public static class EmbeddingFingerprint
 {
     public const string SchemaVersion = "v1";
 
+    /// <summary>
+    /// chunkSize 的哨兵值：上游没有 <c>TEXT_SPLIT_*</c> 这类环境变量，分块大小存在数据库的
+    /// SystemSettings 表里（<c>text_splitter_chunk_size</c>），只有管理员会话能读写。宿主既读
+    /// 不到也改不了，所以它只能记录"按上游默认"——而上游的默认值是所选嵌入模型自己的
+    /// 长度上限（<c>determineMaxChunkSize(null, embedder.embeddingMaxChunkLength)</c>），
+    /// 这个值随 provider/model 变化，已经被指纹覆盖。因此记 "auto" 是准确的，
+    /// 编一个 1000 反而是假的。
+    /// </summary>
+    public const int UpstreamDefaultChunkSize = 0;
+
     public static string Compute(EmbeddingProfile profile, int chunkSize, int chunkOverlap)
     {
         ArgumentNullException.ThrowIfNull(profile);
         // 非法分块参数会让不同输入的哈希意外相同；先钳到有意义的范围再算。
-        var size = Math.Max(1, chunkSize);
-        var overlap = Math.Clamp(chunkOverlap, 0, size - 1);
+        var size = chunkSize <= UpstreamDefaultChunkSize ? UpstreamDefaultChunkSize : Math.Max(1, chunkSize);
+        var overlap = size == UpstreamDefaultChunkSize
+            ? Math.Max(0, chunkOverlap)
+            : Math.Clamp(chunkOverlap, 0, size - 1);
 
         var canonical = new StringBuilder();
         Append(canonical, "schema", SchemaVersion);
@@ -66,7 +78,7 @@ public static class EmbeddingFingerprint
         Append(canonical, "model", profile.Model?.Trim() ?? string.Empty);
         Append(canonical, "baseUrl", (profile.BaseUrl ?? string.Empty).Trim().TrimEnd('/'));
         Append(canonical, "dimensions", profile.Dimensions?.ToString() ?? "-");
-        Append(canonical, "chunkSize", size.ToString());
+        Append(canonical, "chunkSize", size == UpstreamDefaultChunkSize ? "auto" : size.ToString());
         Append(canonical, "chunkOverlap", overlap.ToString());
 
         var hash = SHA256.HashData(Encoding.UTF8.GetBytes(canonical.ToString()));
@@ -148,7 +160,9 @@ public sealed class EmbeddingFingerprintStore
                 Provider = EmbeddingProviders.Normalize(profile.Provider),
                 Model = profile.Model?.Trim() ?? string.Empty,
                 UpdatedAt = DateTimeOffset.UtcNow,
-                ChunkSize = Math.Max(1, chunkSize),
+                ChunkSize = chunkSize <= EmbeddingFingerprint.UpstreamDefaultChunkSize
+                    ? EmbeddingFingerprint.UpstreamDefaultChunkSize
+                    : Math.Max(1, chunkSize),
                 ChunkOverlap = Math.Max(0, chunkOverlap),
                 VectorCount = Math.Max(0, vectorCount),
             };
@@ -198,7 +212,7 @@ public sealed class EmbeddingFingerprintStore
             }
 
             if (chunkSize is not null
-                && (entry.ChunkSize != Math.Max(1, chunkSize.Value)
+                && (entry.ChunkSize != NormalizeChunkSize(chunkSize.Value)
                     || entry.ChunkOverlap != Math.Max(0, chunkOverlap ?? entry.ChunkOverlap)))
             {
                 return RebuildReason.ChunkingChanged;
@@ -207,7 +221,10 @@ public sealed class EmbeddingFingerprintStore
             return RebuildReason.Unknown;
         }
 
-        if (Math.Abs(entry.VectorCount - actualVectorCount) > vectorTolerance)
+        // 容差是给"最后一次写入没跑完"的，不是给"一篇都不剩"的：库被清成 0 时，
+        // 少几个向量的宽容会让整库消失也落进容忍范围，于是"没有向量"被报告成"一切正常"。
+        var tolerance = actualVectorCount == 0 ? 0 : vectorTolerance;
+        if (Math.Abs(entry.VectorCount - actualVectorCount) > tolerance)
         {
             return RebuildReason.VectorCountMismatch;
         }
@@ -248,4 +265,10 @@ public sealed class EmbeddingFingerprintStore
     }
 
     private static string NormalizeSlug(string? slug) => slug?.Trim() ?? string.Empty;
+
+    /// <summary>0 表示“上游默认”，必须原样比较；把它当成 1 会让每个新记录都报一次分块变化。</summary>
+    private static int NormalizeChunkSize(int chunkSize)
+        => chunkSize <= EmbeddingFingerprint.UpstreamDefaultChunkSize
+            ? EmbeddingFingerprint.UpstreamDefaultChunkSize
+            : Math.Max(1, chunkSize);
 }

@@ -30,9 +30,9 @@
 | 文档库布局 | 已修：不再继承 `.kb-body` 的 236px 栅格（此前任何宽度下左栏被压成 0，文字竖排）；1180/940 两级降级 | 已落地（真实渲染待用户复看） |
 | 引擎未就绪的文档库 | 已修：显示原因 + 重试/日志，不再摆读不到类型的导入表单 | 已落地 |
 
-## 07 交付状态（2026-12-06，第一半）
+## 07 交付状态（2026-12-06）
 
-嵌入提供方的配置面、密钥存储、诊断与重建判断已落地并通过 `tools/EmbeddingProbe`（47 项，真实 DPAPI、真实临时目录、真实 HTTP 探测）。`update-embeddings` 触发的实际重建与指纹回写**未接**，见下表。
+嵌入提供方的配置面、密钥存储、诊断、指纹、重建执行与回写已全部落地：`tools/EmbeddingProbe` 64 项（纯逻辑 + 真实 DPAPI + 真实临时目录）与 `tools/KnowledgeE2E [18]` 13 项（真实引擎）通过。
 
 | 项 | 实测结果 | 状态 |
 |---|---|---|
@@ -44,10 +44,10 @@
 | 指纹 | SHA-256(schema,provider,model,baseUrl,dimensions,chunkSize,chunkOverlap)，按 slug 落 `fingerprints.json`，原子写 | 已落地（未回写：没有调用点） |
 | 重建判断 | `ModelChanged` / `ChunkingChanged` / `VectorCountMismatch` / `Unknown` + None/Incremental/Full 计划与中文解释 | 已落地（计划未被执行） |
 | 诊断 | 模型是否在、缓存占用、密钥是否可用、地址可达与延迟；4 秒超时、不鉴权、不泄露密钥 | 已落地 |
-| 重建执行 | `UpdateEmbeddingsAsync` 已存在但未与指纹/计划串起来；"重建索引"按钮未做 | 未实现 |
-| 指纹回写 | `update-embeddings` 成功后 `Record()` 没有调用点 | 未实现 |
-| 分块参数 | `chunkSize`/`chunkOverlap` 属上游 env（`TEXT_SPLIT_*`），宿主配置面未接 | 未实现 |
-| vector-count 增长 | 未做端到端验证：需要一次真实重建 | 未验证 |
+| 重建执行 | `EmbeddingRebuildService`：清缓存 → 删 → 嵌 → 复查 → 回写；文档库工具条"重建索引…"先给计划再执行，支持"无需重建时强制整库重来" | 已落地 |
+| 指纹回写 | 重建成功后 `Record()` 写入复查到的总数；判断一致的首次索引也会落基线 | 已落地 |
+| 分块参数 | 上游**没有** `TEXT_SPLIT_*` 环境变量：值在 SystemSettings 表（`text_splitter_chunk_size/_overlap`），只有管理员会话能读写。宿主记 `chunkSize=auto` 哨兵，不编数字 | 已明确（不可配置，已写进 ADR-0015） |
+| 向量数可恢复 | 真实引擎：删掉一篇的向量 → 数量下降 → 判断为 `VectorCountMismatch` → 增量重建 → 数量回到原值；缓存文件按上游 uuid 命名并被清掉（`KnowledgeE2E [18]`） | 已落地并证实 |
 
 ## 06 交付状态（2026-12-05）
 

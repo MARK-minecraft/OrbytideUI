@@ -958,6 +958,85 @@ document.querySelector('[data-action="embeddingRestart"]')?.dispatchEvent(new wi
 check('restarting the engine is a host command, not a page reload',
   !!embSent.filter(m => m.type === 'anything.restart').pop());
 
+
+console.log('\n[16] rebuild index: the plan comes before the vectors move');
+
+// 重建会先删旧向量再嵌：中途失败的工作空间会短暂"有文档、没向量"。所以页面必须
+// 先给计划（为什么建、动几篇）、用户点过才发请求，且计划里"无需重建"也要能强制重来。
+window.eval("state.kbSelected = 'demo-ws'");
+window.handleMessage({ data: { type: 'anything.state', payload: { ready: true, running: false, state: 'Ready', message: '' } } });
+if (window.eval('state.kbDocTab') !== 'documents') {
+  document.querySelector('[data-kbtab="documents"]').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  await wait(30);
+}
+const rebuilt = [];
+window.chrome.webview.postMessage = message => rebuilt.push(message);
+
+const rebuildBtn = () => document.querySelector('#kbRebuildIndex');
+check('the documents toolbar offers a rebuild entry', !!rebuildBtn() && rebuildBtn().disabled === false);
+check('nothing is shown before the user asks', document.querySelector('#kbRebuildState').hidden === true);
+
+rebuildBtn().dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+await wait(20);
+const planAsk = rebuilt.filter(m => m.type === 'anything.embedding.plan').pop();
+check('asking for a plan posts the workspace slug', planAsk?.slug === 'demo-ws', JSON.stringify(planAsk));
+check('the card says it is still computing', /正在比较/.test(document.querySelector('#kbRebuildState').textContent));
+check('no vectors are touched before the plan arrives',
+  !rebuilt.some(m => m.type === 'anything.embedding.rebuild'));
+
+window.handlePanelEvent('anything.embedding', {
+  ok: true, slug: 'demo-ws', state: 'plan', vectorCount: 120, documents: 12,
+  provider: 'native', model: 'Xenova/all-MiniLM-L6-v2', reason: 'ModelChanged',
+  mode: 'Full', explanation: '嵌入模型已更换，历史向量与新模型不在同一空间，需要重建全部 12 篇文档的向量。',
+  estimatedBatches: 1, recorded: { provider: 'native', model: 'old-model', vectorCount: 118, updatedAt: '2026-12-01 10:00:00' }
+});
+await wait(20);
+const card = () => document.querySelector('#kbRebuildState').textContent;
+check('the card names the mode', card().includes('整库重建'));
+check('the card explains why in words the user can act on', card().includes('不在同一空间'));
+check('a full rebuild says how many documents it will touch', card().includes('12 篇'));
+check('the previous baseline is visible, so "why rebuild" is checkable', card().includes('118'));
+
+document.querySelector('[data-kbrebuild="run"]').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+await wait(20);
+const runAsk = rebuilt.filter(m => m.type === 'anything.embedding.rebuild').pop();
+check('running posts the rebuild for the selected workspace', runAsk?.slug === 'demo-ws');
+check('running does not silently force a rebuild', runAsk?.force === false);
+check('during the rebuild the card says not to stop the engine', /不要关闭/.test(card()));
+
+window.handlePanelEvent('anything.embedding.progress', { slug: 'demo-ws', message: '重新嵌入（12 篇）' });
+await wait(20);
+check('progress replaces the previous step instead of stacking up', /重新嵌入/.test(card()) && !/清理 .* 缓存/.test(card()));
+
+window.handlePanelEvent('anything.embedding', {
+  ok: true, slug: 'demo-ws', state: 'done', before: 120, after: 137, documents: 12,
+  mode: 'Full', reason: 'ModelChanged', message: '重建完成：向量 120 → 137。'
+});
+await wait(20);
+check('the result reports both numbers', /120 → 137/.test(card()));
+check('a gain is spelled out instead of left as arithmetic', /\+17/.test(card()));
+check('the result offers a re-check, not another blind rebuild',
+  !!document.querySelector('[data-kbrebuild="plan"]') && !document.querySelector('[data-kbrebuild="run"]'));
+
+window.handlePanelEvent('anything.embedding', {
+  ok: true, slug: 'demo-ws', state: 'plan', vectorCount: 137, documents: 12,
+  provider: 'native', model: 'Xenova/all-MiniLM-L6-v2', reason: '',
+  mode: 'None', explanation: '索引与当前嵌入配置一致，无需重建。', estimatedBatches: 0, recorded: null
+});
+await wait(20);
+check('a consistent index says so plainly', card().includes('无需重建') && card().includes('一致'));
+check('"no rebuild needed" still offers a deliberate full rebuild', !!document.querySelector('[data-kbrebuild="force"]'));
+document.querySelector('[data-kbrebuild="force"]').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+await wait(20);
+check('forcing posts force=true', rebuilt.filter(m => m.type === 'anything.embedding.rebuild').pop()?.force === true);
+
+window.handlePanelEvent('anything.embedding', {
+  ok: false, slug: 'demo-ws', state: 'error', error: '无法读取索引状态：连接被拒绝'
+});
+await wait(20);
+check('a failed plan shows the reason and a retry', /连接被拒绝/.test(card()) && !!document.querySelector('[data-kbrebuild="plan"]'));
+
+window.eval("state.kbSelected = ''");
 console.log(failures === 0 ? '\nALL PASS' : `\n${failures} FAILED`);
 dom.window.close();
 process.exit(failures === 0 ? 0 : 1);

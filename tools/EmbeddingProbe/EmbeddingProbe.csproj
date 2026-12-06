@@ -26,6 +26,8 @@
     <Compile Include="..\..\prototype\EmbeddingFingerprint.cs" Link="EmbeddingFingerprint.cs" />
     <Compile Include="..\..\prototype\EmbeddingRebuild.cs" Link="EmbeddingRebuild.cs" />
     <Compile Include="..\..\prototype\EmbeddingDiagnostics.cs" Link="EmbeddingDiagnostics.cs" />
+    <!-- Rebuilding must purge the upstream vector cache, whose file name is a uuidv5. -->
+    <Compile Include="..\..\prototype\EmbeddingVectorCache.cs" Link="EmbeddingVectorCache.cs" />
     <!-- The diagnostics look for local weights under the shared resource root. -->
     <Compile Include="..\..\prototype\ResourceRoot.cs" Link="ResourceRoot.cs" />
   </ItemGroup>

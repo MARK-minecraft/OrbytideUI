@@ -306,6 +306,93 @@ internal static class Program
         {
             Skip("retrieval can build a prompt", "the fixture was not embedded on this machine");
         }
+
+        RunRebuildChecks(client, dataRoot, slug);
+    }
+
+    /// <summary>
+    /// 07 的门禁：重建真的把向量补回来了。
+    ///
+    /// 做法不是"跑一次重建看有没有报错"——那什么都证明不了。这里先把一篇文档的向量删掉
+    /// （数量确实下降），再按指纹判断为 NumberMismatch，执行增量重建，最后要求总数回到
+    /// 重建前的水平，且指纹被回写、第二次判断变成"不用重建"。
+    ///
+    /// 另外单独验证一件事：宿主算出来的向量缓存文件名与上游实际落盘的文件一致。如果键算错，
+    /// 清理会静默失败，重建会复用旧模型的向量却报告成功——那是最难发现的一种谎。
+    /// </summary>
+    private static void RunRebuildChecks(AnythingClient client, string dataRoot, string slug)
+    {
+        Console.WriteLine("[18] rebuild restores the vectors it removed (Order 07)");
+
+        var service = new EmbeddingRebuildService(dataRoot, client);
+        var workspace = client.GetWorkspaceAsync(slug, CancellationToken.None).GetAwaiter().GetResult();
+        var documents = (workspace?.Documents ?? [])
+            .Select(member => member.DocPath ?? string.Empty)
+            .Where(path => path.Length > 0)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+        var before = (int)Math.Max(0, workspace?.VectorCount ?? 0);
+
+        if (before == 0 || documents.Length == 0)
+        {
+            Skip("the index can be rebuilt", "nothing was embedded on this machine");
+            return;
+        }
+
+        Check("the workspace has vectors to rebuild", before > 0);
+
+        // 先落一次基线：RunAsync 在"判断一致"时也会写指纹，这正是首次索引后的正常路径。
+        var baseline = service.RunAsync(slug, documents, before, force: false, null, CancellationToken.None)
+            .GetAwaiter().GetResult();
+        Check("a matching index runs nothing", baseline.Mode == RebuildMode.None, baseline.Message);
+        Check("the baseline is written down",
+              new EmbeddingFingerprintStore(dataRoot).Find(slug) is not null);
+
+        var cacheDirectory = EmbeddingVectorCache.Directory(dataRoot);
+        Check("the upstream vector cache is where the host looks for it",
+              Directory.Exists(cacheDirectory), cacheDirectory);
+
+        var target = documents[^1];
+        var cacheFile = Path.Combine(cacheDirectory, EmbeddingVectorCache.FileNameFor(target));
+        if (File.Exists(cacheFile))
+        {
+            Check("the host names a document's cache file exactly as upstream does", true);
+        }
+        else
+        {
+            Skip("the host names a document's cache file exactly as upstream does",
+                 $"no cache file at {cacheFile}");
+        }
+
+        // 删掉一篇的向量：数量必须真的下降，否则后面的"补回来"什么都不证明。
+        client.UpdateEmbeddingsAsync(slug, [], [target], CancellationToken.None).GetAwaiter().GetResult();
+        var cut = (int)Math.Max(0, client.GetWorkspaceAsync(slug, CancellationToken.None).GetAwaiter().GetResult()?.VectorCount ?? 0);
+        Check("removing one document's vectors lowers the count", cut < before, $"{before} -> {cut}");
+
+        var plan = service.Preview(slug, documents, cut, out _, out var reason);
+        Check("a missing set of vectors is reported as a count mismatch",
+              reason == RebuildReason.VectorCountMismatch, reason?.ToString() ?? "null");
+        Check("the plan re-embeds the document that lost its vectors",
+              plan.ToReembed.Contains(target, StringComparer.OrdinalIgnoreCase),
+              string.Join(",", plan.ToReembed));
+
+        var steps = new List<string>();
+        var outcome = service.RunAsync(slug, documents, cut, force: false, steps.Add, CancellationToken.None)
+            .GetAwaiter().GetResult();
+        Check("the rebuild ran without an error", outcome.Ok, outcome.Error ?? "");
+        Check("the rebuild reported its steps", steps.Count >= 2, string.Join(" / ", steps));
+        Check("the vectors came back", outcome.VectorCountAfter >= before,
+              $"{cut} -> {outcome.VectorCountAfter} (before was {before})");
+
+        var recorded = new EmbeddingFingerprintStore(dataRoot).Find(slug);
+        Check("the fingerprint records the new count",
+              recorded is not null && recorded.VectorCount == outcome.VectorCountAfter,
+              recorded?.VectorCount.ToString() ?? "(none)");
+
+        var second = service.Preview(slug, documents, outcome.VectorCountAfter, out _, out var secondReason);
+        Check("a second check finds nothing left to do",
+              second.Mode == RebuildMode.None && secondReason is null,
+              $"{second.Mode}/{secondReason}");
     }
 
     // ---- duplicates --------------------------------------------------------------

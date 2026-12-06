@@ -663,3 +663,52 @@ cd tools/KnowledgeE2E && ORBYTIDE_RESOURCE_ROOT=…  81 项全过（真实引擎
 - **分块参数未接**（`TEXT_SPLIT_CHUNK_SIZE` / `TEXT_SPLIT_CHUNK_OVERLAP`），指纹里的 chunk 两列现在恒为默认值。
 - 设置页的嵌入区块只有 jsdom 结构断言，真实 WebView2 观感未复看。
 
+
+---
+
+## 07 第二半：重建执行、指纹回写，以及"分块参数其实改不了"
+
+第一半交的是判断（要不要重建、动几篇），这一半把它变成动作。过程中撞到三个上游事实，每一个都能让"重建成功"变成假话。
+
+### 改动
+
+| 文件 | 性质 | 内容 |
+|---|---|---|
+| `prototype/EmbeddingRebuildService.cs` | 新增 | 清缓存 → 删旧向量 → 重新嵌入 → 复查总数 → 回写指纹；`Preview()` 不发请求，`RunAsync(force)` 才动数据 |
+| `prototype/EmbeddingVectorCache.cs` | 新增 | 上游 `vector-cache/<uuidv5(location)>.json` 的定位与按文档清理（只删清单里的，不整目录清空） |
+| `prototype/EmbeddingFingerprint.cs` | 修缺陷 | 容差在 `actual==0` 时不再生效；`chunkSize=0` 语义为"上游默认"，不再钳成 1 |
+| `prototype/AnythingRebuildBridge.cs` | 新增 | `anything.embedding.plan` / `.rebuild` 两个入口 + 三句进度 |
+| `prototype/web/js/documents.js` | 新增 | 文档库工具条"重建索引…"：先出计划卡（为什么、几篇、上次基线），确认后才发请求；结果给 `before → after` |
+| `prototype/web/js/panels/messages.js`·`panels.css` | 接线 | 两个新事件与卡样式 |
+| `prototype/Ipc/Contracts.cs` | 新增 | `anything.embedding`(ToWeb) / `.progress`(ToWeb) / `.plan`(ToHost) / `.rebuild`(ToHost) |
+| `services/anythingllm/server/endpoints/api/workspace/index.js` | 上游补丁 | **P-011**：`GET /v1/workspace/:slug` 与 `GET /v1/workspaces` 都附带 `vectorCount`（此前 API Key 面拿不到单空间计数，页面于是把"N 向量"一律显示成 0） |
+| `tools/KnowledgeE2E` | 加断言 | `[18]` 13 项：删向量 → 数下降 → 判 `VectorCountMismatch` → 增量重建 → 数回到原值 → 指纹回写 → 二次判断干净 |
+| `tools/EmbeddingProbe` | 加断言 | 17 项：uuidv5 与上游逐字一致（含中文路径）、清理只删指定文件、容差在 0 时失效、`auto` 分块的稳定与可区分 |
+
+### 三个真问题
+
+1. **`addDocuments` 只插入不删除。** 同一篇文档再嵌一次，库里会同时躺着旧模型与新模型的向量，检索时两代都能被召回。所以重建必须 `deletes` → `adds`，不能只 `adds`。
+2. **向量缓存按"文件存在"命中。** `cachedVectorInformation` 的键是 `uuidv5(location, uuidv5.URL)`，缓存里没有模型、没有分块、没有 mtime。换了模型却不清缓存，"重建"会把旧向量灌回去并返回成功。`EmbeddingVectorCache` 与上游用同一个 uuid 算法——探针里拿上游 `uuid` 包算出的两个参考值（ASCII 与含空格的中文路径）逐字比对，因为**键算错时清理是静默失败的**。
+3. **容差把"整库被清空"当成误差。** `vectorTolerance=3` 修的是"最后一次写入没跑完"，但一个只有 1–3 个向量的空间被删空时，`|1-0| ≤ 3` 会判成"一致"。现在 `actual==0 && recorded>0` 直接算 `VectorCountMismatch`。这条是 E2E 抓出来的：第一次跑 `[18]` 时 4 项红，全部来自这里。
+
+### 一个必须写下来的边界：分块参数改不了
+
+上一轮我在依赖表里写"分块参数未接"，像是欠了一个配置项。核实后不是：上游没有 `TEXT_SPLIT_*` 环境变量，`text_splitter_chunk_size` / `_overlap` 存在数据库的 SystemSettings 表里，只有管理员会话（`endpoints/admin.js`）能读写，API Key 客户端没有这条路。而"默认值"其实是所选嵌入模型自己的长度上限（`determineMaxChunkSize(null, embedder.embeddingMaxChunkLength)`）——它已经由 provider/model 决定，也已经在指纹里。
+
+所以指纹记 `chunkSize=auto`（哨兵 0），不编一个 1000。编数字会让记录看起来更"完整"，但它与真实配置无关，下次判断就是假的。
+
+### 真实命令与结果
+
+```
+dotnet build -c Debug / Release      0 警告 0 错误
+tools/IpcGen                         79 events / 97 commands，已同步
+cd tools/KnowledgeE2E && dotnet run  94 项全过（[18] 13 项为本次新增，真实引擎 + 真实嵌入）
+                                     日志：重建 e2e-xxxx：计划 Incremental，1 篇，清理缓存 1 个
+tools/run-tests.ps1                  895 checks passed
+```
+
+### 未验证项
+
+- 换**真模型**（OpenAI / Ollama）后的全量重建没有跑过：需要云 Key 或本机 Ollama。当前证明的是"删掉的向量能补回来"，不是"换模型后新旧向量不混"——后者靠的是清缓存与全量重建两条代码路径，只有单元与页面断言，没有真实模型证据。
+- 重建是同步调用，几分钟的重建期间页面只有三句进度，没有逐篇进度条（上游 `update-embeddings` 不提供事件流）。
+- 设置页的嵌入区块、文档库的重建卡只有 jsdom 断言，真实 WebView2 观感待复看。

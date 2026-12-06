@@ -229,6 +229,10 @@ GET  /accepts                 支持的类型探测
 19. **同一份密钥被两处共用**：官方 `openai` 嵌入只认 `OPEN_AI_KEY`，而聊天也读它。带自定义地址时必须改走 `generic-openai` + `GENERIC_OPEN_AI_EMBEDDING_API_KEY`，否则清聊天密钥会同时废掉检索。
 20. **Ollama 两项都是硬性要求**：`EMBEDDING_BASE_PATH` 与 `EMBEDDING_MODEL_PREF` 缺一个，构造器直接抛错（表现为引擎在后台起不来）；空字符串同样算"已设置"，所以只能不写、不能写空。
 21. **环境变量只在启动时读**：换提供方必须重启引擎进程；"保存成功"不代表"已生效"，页面要显式提示。
+22. **`GET /v1/workspace/:slug` 的 `workspace` 是数组**，不是对象；宿主必须取第一个元素，否则每次读工作空间都拿到 `null`。
+23. **向量数是另一个 API 面的事**：`/system/system-vectors?slug=` 需要管理员/经理会话，`/v1/system/vector-count` 只给全库总数。API Key 客户端因此拿不到单空间计数——P-011 把它挂到 workspace 响应上，读失败时给 0 而不是让整个读取失败。
+24. **`addDocuments` 只插入不删除**：同一篇文档再嵌一次会留下两代向量（旧模型 + 新模型同时可被召回）。重建必须先 `deletes` 再 `adds`。
+25. **向量缓存按文件存在命中，不看模型也不看分块**：`cachedVectorInformation` 的键是 `uuidv5(文档 location, uuidv5.URL)`，文件在 `STORAGE_DIR/vector-cache/<uuid>.json`。不先清掉它，换模型后的"重建"会复用旧向量并报告成功。
 
 ## 6. OrbytideUI 当前已封装（类型化）
 
@@ -275,6 +279,9 @@ GET  /accepts                 支持的类型探测
 | `settings.embedding` | ToHost/ToWeb | 无 `provider` 时读取；带 `provider` 时保存（可选 `key` / `clearKey`）。回包：`provider`/`providers[]`/`model`/`baseUrl`/`batchSize`/`topN`/`similarityThreshold`/`dimensions`/`keyPresent`/`configPath`/`needsRestart` |
 | `settings.embedding.test` | ToHost/ToWeb | 请求一次真实探测；回包 `settings.embedding.diagnostic`：`modelPresent`/`cacheBytes`/`keyPresent`/`reachable`/`latencyMs`/`error` |
 | `anything.restart` | ToHost | `stop` + 400 ms + `start`。换嵌入提供方后唯一能让新环境变量生效的路径 |
+| `anything.embedding.plan` | ToHost/ToWeb | 只要计划不动向量：回包 `state=plan`，带 `mode`/`reason`/`explanation`/`documents`/`vectorCount`/`recorded` |
+| `anything.embedding.rebuild` | ToHost/ToWeb | `force` 可跳过"无需重建"。执行中发 `anything.embedding.progress`（三句，因为上游是一次同步调用），结束后回包 `state=done`，带 `before`/`after`/`purgedCacheFiles` |
+| `anything.embedding.progress` | ToWeb | `slug` + `message` |
 
 ### 6.3 06 阶段新增客户端方法与 IPC 契约
 
@@ -334,5 +341,6 @@ GET  /accepts                 支持的类型探测
 | P-008 | `server/utils/EmbeddingEngines/native/index.js` | 嵌入模型默认从 Hugging Face hub 下载，部分网络不可达 | 上游提供 `remoteHost` | 06（已应用，`0008-embedding-model-host.patch`） |
 | P-009 | `server/endpoints/api/workspace/index.js` | `vector-search` 仅为复用 `embedTextInput` 就构造聊天 Provider，无云 Key 时恒 500 | 上游把嵌入与聊天解耦 | 06（已应用，`0009-vector-search-without-chat-provider.patch`） |
 | P-010 | `server/utils/EmbeddingEngines/native/index.js` | 模型缓存硬编码在 `STORAGE_DIR/models`，桌面端无法跨数据根复用一个已下载模型 | 上游支持独立的模型缓存目录 | 08（已应用，`0010-embedding-model-dir.patch`） |
+| P-011 | `server/endpoints/api/workspace/index.js` | API Key 面拿不到某个工作空间的向量数：`GET /v1/workspace/:slug` 与 `GET /v1/workspaces` 只返回行数据，真正的计数端点在管理员/经理会话后面，于是宿主只能显示 0 | 上游在 workspace 响应里带上 `vectorCount` | 07（已应用，`0011-workspace-vector-count.patch`） |
 
 补丁以 `services/anythingllm/patches/*.patch` 形式存放；`refresh.ps1 -Reference <path> -ApplyPatches` 重新复制后按文件名顺序应用，`UPSTREAM.json` 记录当前源码树 SHA-256。

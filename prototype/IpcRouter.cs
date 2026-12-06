@@ -231,6 +231,12 @@ public sealed partial class MainWindow
                 case "anything.documents.types":
                     await ListAnythingDocumentTypesAsync(GetString(message, "requestId"));
                     break;
+                case "anything.embedding.plan":
+                    await SendRebuildStateAsync(GetString(message, "slug"), GetString(message, "requestId"));
+                    break;
+                case "anything.embedding.rebuild":
+                    await RebuildAnythingWorkspaceAsync(message);
+                    break;
                 case "anything.documents.pick":
                     PickAnythingDocuments(message);
                     break;

@@ -154,6 +154,15 @@ function apiWorkspaceEndpoints(app) {
           },
         },
       });
+      // P-011: same reason as the single-workspace read — a list that always shows 0 vectors
+      // is worse than a list that takes one count per row. A failed count is 0, not an error.
+      for (const workspace of workspaces) {
+        try {
+          workspace.vectorCount = await getVectorDbClass().namespaceCount(workspace.slug);
+        } catch {
+          workspace.vectorCount = 0;
+        }
+      }
       response.status(200).json({ workspaces });
     } catch (e) {
       console.error(e.message, e);
@@ -204,6 +213,12 @@ function apiWorkspaceEndpoints(app) {
     */
     try {
       const { slug } = request.params;
+      // P-011: the API-key surface had no way to learn how many vectors a workspace owns.
+      // `Workspace._findMany` only returns rows, and the two endpoints that do count
+      // (`/system/system-vectors`) sit behind an admin or manager session, which an API-key
+      // client never has. Every host that wanted to show or verify a count ended up
+      // displaying a hard-coded 0. The count is attached here, next to the documents it
+      // describes, and a failed count is reported as 0 rather than failing the read.
       const workspace = await Workspace._findMany({
         where: {
           slug: String(slug),
@@ -218,6 +233,16 @@ function apiWorkspaceEndpoints(app) {
           },
         },
       });
+
+      const single = Array.isArray(workspace) ? workspace[0] : workspace;
+      if (single) {
+        try {
+          single.vectorCount = await getVectorDbClass().namespaceCount(single.slug);
+        } catch (e) {
+          console.error("Failed to count vectors for workspace", single.slug, e.message);
+          single.vectorCount = 0;
+        }
+      }
 
       response.status(200).json({ workspace });
     } catch (e) {

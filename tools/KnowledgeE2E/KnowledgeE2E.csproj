@@ -27,6 +27,11 @@
     <Compile Include="..\..\prototype\DataRoot.cs" Link="DataRoot.cs" />
     <!-- The engine translates the embedding settings into child env, so 07 compiles in here. -->
     <Compile Include="..\..\prototype\EmbeddingRegistry.cs" Link="EmbeddingRegistry.cs" />
+    <!-- Order 07, second half: the rebuild service and the vector cache it must purge. -->
+    <Compile Include="..\..\prototype\EmbeddingFingerprint.cs" Link="EmbeddingFingerprint.cs" />
+    <Compile Include="..\..\prototype\EmbeddingRebuild.cs" Link="EmbeddingRebuild.cs" />
+    <Compile Include="..\..\prototype\EmbeddingVectorCache.cs" Link="EmbeddingVectorCache.cs" />
+    <Compile Include="..\..\prototype\EmbeddingRebuildService.cs" Link="EmbeddingRebuildService.cs" />
     <!-- The shared resource root: the model must be reused, not re-downloaded per run. -->
     <Compile Include="..\..\prototype\ResourceRoot.cs" Link="ResourceRoot.cs" />
     <!-- The retrieval prompt: what the model actually receives from a real search. -->

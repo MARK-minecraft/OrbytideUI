@@ -14,6 +14,8 @@ export type HostEvent =
   | "anything.documents.picked"
   | "anything.documents.preview"
   | "anything.documents.types"
+  | "anything.embedding"
+  | "anything.embedding.progress"
   | "anything.jobs"
   | "anything.notice"
   | "anything.search"
@@ -99,6 +101,8 @@ export type HostCommand =
   | "anything.documents.preview"
   | "anything.documents.removeFolder"
   | "anything.documents.types"
+  | "anything.embedding.plan"
+  | "anything.embedding.rebuild"
   | "anything.jobs.cancel"
   | "anything.jobs.clear"
   | "anything.jobs.list"
@@ -192,6 +196,8 @@ export interface HostPayloads {
   "anything.documents.picked": { error?: unknown; files?: unknown; ok?: unknown; requestId?: unknown; };
   "anything.documents.preview": { canOpenOriginal?: unknown; description?: unknown; docAuthor?: unknown; docSource?: unknown; error?: unknown; location?: unknown; ok?: unknown; originalPath?: unknown; published?: unknown; requestId?: unknown; text?: unknown; title?: unknown; tokenCountEstimate?: unknown; truncated?: unknown; url?: unknown; wordCount?: unknown; };
   "anything.documents.types": { error?: unknown; extensions?: unknown; ok?: unknown; requestId?: unknown; };
+  "anything.embedding": { after?: unknown; before?: unknown; documents?: unknown; error?: unknown; estimatedBatches?: unknown; explanation?: unknown; message?: unknown; mode?: unknown; model?: unknown; ok?: unknown; provider?: unknown; purgedCacheFiles?: unknown; reason?: unknown; recorded?: unknown; requestId?: unknown; slug?: unknown; state?: unknown; vectorCount?: unknown; };
+  "anything.embedding.progress": { message?: unknown; requestId?: unknown; slug?: unknown; };
   "anything.jobs": { error?: unknown; items?: unknown; itemsCount?: unknown; ok?: unknown; requestId?: unknown; };
   "anything.notice": { message?: unknown; ok?: unknown; };
   "anything.search": { error?: unknown; items?: unknown; itemsCount?: unknown; ok?: unknown; requestId?: unknown; };
@@ -278,6 +284,8 @@ export interface CommandPayloads {
   "anything.documents.preview": { location?: unknown; requestId?: unknown; };
   "anything.documents.removeFolder": { name?: unknown; requestId?: unknown; };
   "anything.documents.types": { requestId?: unknown; };
+  "anything.embedding.plan": { requestId?: unknown; slug?: unknown; };
+  "anything.embedding.rebuild": { force?: unknown; requestId?: unknown; slug?: unknown; };
   "anything.jobs.cancel": { jobId?: unknown; requestId?: unknown; };
   "anything.jobs.clear": { requestId?: unknown; };
   "anything.jobs.list": { requestId?: unknown; };

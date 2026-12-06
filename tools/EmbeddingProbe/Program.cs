@@ -30,6 +30,7 @@ internal static class Program
             Reset(root);
             RunFingerprintTests(Path.Combine(root, "fingerprint"), Path.Combine(root, "config"));
             RunRebuildTests(Path.Combine(root, "rebuild"));
+            RunVectorCacheTests(Path.Combine(root, "cache"));
             RunKeyTests(Path.Combine(root, "keys"));
             RunEnvironmentTests(Path.Combine(root, "env"));
             await RunDiagnosticsTests(Path.Combine(root, "diag"));
@@ -193,6 +194,76 @@ internal static class Program
     }
 
     // ---- 3.1 密钥 -----------------------------------------------------------
+
+    /// <summary>
+    /// 重建能不能真的"重来一遍"，取决于两件容易被忽略的事：
+    ///  1) 向量缓存的文件名必须与上游逐字一致——算错了，清理会静默无效，重建复用旧模型的
+    ///     向量却报告成功（参考值是用上游同一个 uuid 库算出来的）；
+    ///  2) 容差不能把"整库被清空"当成正常误差。
+    /// </summary>
+    private static void RunVectorCacheTests(string root)
+    {
+        // 参考值来自上游：node -e "const {v5}=require('uuid'); v5('custom-documents/x.json', v5.URL)"
+        Check("cache: the file name matches upstream for an ascii location",
+            EmbeddingVectorCache.FileNameFor("custom-documents/x.json") == "f871c51d-5a12-53ff-94f5-acb445a25831.json");
+        Check("cache: the file name matches upstream for a chinese location",
+            EmbeddingVectorCache.FileNameFor("custom-documents/中文 文件.pdf-hash.json") == "fe27009f-2e79-58db-b13e-b8a894f4ddf9.json");
+        Check("cache: two different documents never share a file",
+            EmbeddingVectorCache.FileNameFor("custom-documents/a.json") != EmbeddingVectorCache.FileNameFor("custom-documents/b.json"));
+
+        var directory = EmbeddingVectorCache.Directory(root);
+        Directory.CreateDirectory(directory);
+        var victim = Path.Combine(directory, EmbeddingVectorCache.FileNameFor("custom-documents/a.json"));
+        var bystander = Path.Combine(directory, EmbeddingVectorCache.FileNameFor("custom-documents/b.json"));
+        File.WriteAllText(victim, "{}");
+        File.WriteAllText(bystander, "{}");
+
+        Check("cache: purging reports what it removed",
+            EmbeddingVectorCache.Purge(root, ["custom-documents/a.json"]) == 1);
+        Check("cache: the named document's cache is gone", !File.Exists(victim));
+        Check("cache: another workspace's cache is left alone", File.Exists(bystander));
+        Check("cache: a location with no cache is not an error",
+            EmbeddingVectorCache.Purge(root, ["custom-documents/never-seen.json"]) == 0);
+        Check("cache: counting sees what is still there", EmbeddingVectorCache.Count(root) == 1);
+        Check("cache: purging a root that has no cache folder is harmless",
+            EmbeddingVectorCache.Purge(Path.Combine(root, "no-such-root"), ["custom-documents/a.json"]) == 0);
+
+        // 容差：只有"少几个"才是正常误差，0 个向量必须报出来。
+        var profile = new EmbeddingProfile(
+            EmbeddingProviders.Native,
+            EmbeddingProviders.DefaultNativeModel,
+            null,
+            EmbeddingProviders.Native,
+            null,
+            32);
+        var fingerprint = EmbeddingFingerprint.Compute(profile, 1000, 200);
+        var store = new EmbeddingFingerprintStore(Path.Combine(root, "tolerance"));
+        store.Record("ws", fingerprint, profile, 1000, 200, 2);
+        Check("tolerance: an emptied index is not a rounding error",
+            store.NeedsRebuild("ws", fingerprint, 0, profile, 1000, 200) == RebuildReason.VectorCountMismatch);
+
+        store.Record("big", fingerprint, profile, 1000, 200, 100);
+        Check("tolerance: a couple of missing vectors stays quiet",
+            store.NeedsRebuild("big", fingerprint, 98, profile, 1000, 200) is null);
+
+        // 分块=上游默认（0）：不能编一个数字，否则每次记录都与真实配置无关。
+        var auto = EmbeddingFingerprint.Compute(profile, EmbeddingFingerprint.UpstreamDefaultChunkSize, 20);
+        Check("chunking: auto is stable",
+            auto == EmbeddingFingerprint.Compute(profile, EmbeddingFingerprint.UpstreamDefaultChunkSize, 20));
+        Check("chunking: auto is not a hard-coded number",
+            auto != EmbeddingFingerprint.Compute(profile, 1000, 20));
+        Check("chunking: overlap still matters when the size is auto",
+            auto != EmbeddingFingerprint.Compute(profile, EmbeddingFingerprint.UpstreamDefaultChunkSize, 30));
+
+        store.Record("auto", auto, profile, EmbeddingFingerprint.UpstreamDefaultChunkSize, 20, 10);
+        Check("chunking: auto survives a round trip without becoming 1",
+            store.Find("auto")?.ChunkSize == EmbeddingFingerprint.UpstreamDefaultChunkSize);
+        Check("chunking: a recorded auto does not look like a chunk change",
+            store.NeedsRebuild("auto", auto, 10, profile, EmbeddingFingerprint.UpstreamDefaultChunkSize, 20) is null);
+        Check("chunking: a real chunk size after auto is a change",
+            store.NeedsRebuild("auto", EmbeddingFingerprint.Compute(profile, 1000, 20), 10, profile, 1000, 20)
+                == RebuildReason.ChunkingChanged);
+    }
 
     private static void RunKeyTests(string root)
     {

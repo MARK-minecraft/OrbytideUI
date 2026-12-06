@@ -91,7 +91,9 @@ function renderDocumentsTab() {
           <button class="btn tiny" id="kbNewFolder" ${a.ready ? '' : 'disabled'}>新建文件夹</button>
           <button class="btn tiny" id="kbRefreshDocs" ${a.ready ? '' : 'disabled'}>刷新</button>
           <button class="btn tiny danger" id="kbDeleteDocs" ${a.ready ? '' : 'disabled'}>删除所选</button>
+          <button class="btn tiny" id="kbRebuildIndex" ${a.ready ? '' : 'disabled'}>重建索引…</button>
         </div>
+        <div class="kb-rebuild" id="kbRebuildState" hidden></div>
         <div class="kb-selectall">
           <input type="checkbox" id="kbSelectAll" aria-label="全选文档">
           <span>全选</span>
@@ -129,6 +131,8 @@ function renderDocumentsTab() {
   $('#kbRefreshDocs').addEventListener('click', kbRefreshDocuments);
   $('#kbNewFolder').addEventListener('click', kbNewFolder);
   $('#kbDeleteDocs').addEventListener('click', kbRequestDelete);
+  $('#kbRebuildIndex').addEventListener('click', kbRebuildPlan);
+  renderRebuildState();
   $('#kbSelectAll').addEventListener('change', e => {
     const locations = kbVisibleDocuments().map(doc => doc.location);
     state.kbDocSelected = e.target.checked
@@ -703,4 +707,88 @@ function kbJobLabel(job) {
     case 'Interrupted': return '已中断';
     default: return job.state || '';
   }
+}
+
+/* ---- 重建索引（07）：先给计划，用户点头才动向量 ----
+
+   为什么不是一个"重建"按钮直接干活：换模型/换分块之后的全量重建会先清掉旧向量，
+   中途失败的空间会短暂处于"有文档、没向量"的状态。用户有权先看见"为什么重建、
+   要动几篇、大概是几批"，再决定。 */
+function kbRebuildPlan() {
+  const slug = state.kbSelected;
+  if (!slug) { showToast('请先选择一个知识空间。'); return; }
+  state.kbRebuild = { state: 'planning', slug };
+  renderRebuildState();
+  post('anything.embedding.plan', { slug, requestId: kbDocRequestId() });
+}
+
+function kbRebuildRun(force) {
+  const slug = state.kbSelected;
+  if (!slug) return;
+  state.kbRebuild = { state: 'running', slug, progress: '准备中…' };
+  renderRebuildState();
+  post('anything.embedding.rebuild', { slug, force: !!force, requestId: kbDocRequestId() });
+}
+
+/** 宿主回答了计划或结果。迟到的响应（用户已经切了空间）直接丢掉。 */
+function kbOnRebuild(payload) {
+  if (payload.slug && state.kbSelected && payload.slug !== state.kbSelected) return;
+  state.kbRebuild = payload;
+  renderRebuildState();
+}
+
+/** 上游是一次同步调用，给不出逐篇进度；这三句已经是全部能诚实说的话。 */
+function kbOnRebuildProgress(payload) {
+  if (payload.slug && state.kbSelected && payload.slug !== state.kbSelected) return;
+  if (!state.kbRebuild) state.kbRebuild = { slug: payload.slug };
+  state.kbRebuild.state = 'running';
+  state.kbRebuild.progress = payload.message || '';
+  renderRebuildState();
+}
+
+function renderRebuildState() {
+  const box = $('#kbRebuildState');
+  if (!box) return;
+  const info = state.kbRebuild;
+  if (!info) { box.hidden = true; box.innerHTML = ''; return; }
+  box.hidden = false;
+
+  const labels = { None: '无需重建', Full: '整库重建', Incremental: '增量补嵌' };
+  let body = '';
+
+  if (info.state === 'planning') {
+    body = '<div class="hintline">正在比较当前嵌入配置与上次记录…</div>';
+  } else if (info.state === 'running') {
+    body = `<div class="hintline">${esc(info.progress || '正在重建…')}　重建期间请不要关闭知识引擎。</div>`;
+  } else if (info.state === 'error') {
+    body = `<div class="hintline kb-warn">${esc(info.error || '重建没能完成')}</div>
+      <div class="kb-rebuild-actions"><button class="btn tiny" data-kbrebuild="plan">重新检查</button></div>`;
+  } else if (info.state === 'done') {
+    const delta = (info.after ?? 0) - (info.before ?? 0);
+    body = `<div class="hintline" style="line-height:1.7">${esc(info.message || info.explanation || '重建完成')}</div>
+      <div class="hintline" style="margin-top:6px">向量 ${info.before ?? 0} → ${info.after ?? 0}${delta > 0 ? `（+${delta}）` : ''}</div>
+      <div class="kb-rebuild-actions"><button class="btn tiny" data-kbrebuild="plan">重新检查</button></div>`;
+  } else {
+    const none = (info.mode || 'None') === 'None';
+    body = `<div class="hintline" style="line-height:1.7">${esc(info.explanation || '')}</div>
+      <div class="hintline" style="margin-top:6px">${esc(info.provider || '')} · ${esc(info.model || '')} · 当前 ${info.vectorCount ?? 0} 个向量${info.recorded ? ` · 上次记录 ${info.recorded.vectorCount} 个` : ' · 还没有基线记录'}</div>
+      <div class="kb-rebuild-actions">
+        ${none
+          ? '<button class="btn tiny" data-kbrebuild="force">仍然整库重建</button>'
+          : `<button class="btn tiny solid" data-kbrebuild="run">开始重建（共 ${info.documents ?? 0} 篇）</button>`}
+        <button class="btn tiny" data-kbrebuild="cancel">取消</button>
+      </div>`;
+  }
+
+  box.innerHTML = `<div class="kb-rebuild-card">
+      <div class="kb-rebuild-head">${esc(labels[info.mode || 'None'] || '重建索引')}</div>
+      ${body}
+    </div>`;
+
+  box.querySelectorAll('[data-kbrebuild]').forEach(button => button.addEventListener('click', () => {
+    const what = button.getAttribute('data-kbrebuild');
+    if (what === 'cancel') { state.kbRebuild = null; renderRebuildState(); return; }
+    if (what === 'plan') { kbRebuildPlan(); return; }
+    kbRebuildRun(what === 'force');
+  }));
 }

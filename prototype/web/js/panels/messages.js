@@ -44,6 +44,8 @@ const PANEL_EVENTS = new Set([
   'anything.documents.duplicates',
   'anything.documents.preview',
   'anything.jobs',
+  'anything.embedding',
+  'anything.embedding.progress',
   'anything.search',
 ]);
 
@@ -326,6 +328,14 @@ function handlePanelEvent(type, payload) {
       // 丢弃迟到的旧检索响应，避免覆盖新工作区/新查询的结果。
       if (payload.requestId && state.kbSearchSeq && payload.requestId !== state.kbSearchSeq) break;
       if (payload.ok) kbOutput(payload.items || []); else showToast(payload.error?.message || '检索失败');
+      break;
+    case 'anything.embedding':
+      // 计划与结果走同一个事件（state 区分）；页面只负责显示，不自己算要不要重建。
+      kbOnRebuild(payload);
+      if (payload.state === 'done' && payload.message) showToast(payload.message);
+      break;
+    case 'anything.embedding.progress':
+      kbOnRebuildProgress(payload);
       break;
     case 'anything.documents':
       if (payload.ok) {
