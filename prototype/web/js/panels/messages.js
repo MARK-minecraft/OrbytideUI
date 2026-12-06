@@ -353,6 +353,8 @@ function handlePanelEvent(type, payload) {
       // 落盘之后，页面上"本轮进行中"的那些临时记录就该让位给磁盘里的事实。
       if (trail.length) { trail.length = 0; trailSeq = 0; }
       if (state.page === 'trail') renderTrail();
+      // 输入框下面的「几轮几步」读的也是这一份统计：不跟着刷新就永远停在上一轮。
+      renderRunStats();
       break;
     case 'chat.transcript':
       // 宿主的聊天记录来自会话日志；只有日志里真有内容时才重画，

@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.RegularExpressions;
 using IpcGen;
+using System.Text.Json;
 using NativeAssistantPrototype;
 
 // Checks that the bridge vocabulary in Ipc/Contracts.cs still describes what the code actually
@@ -50,6 +51,19 @@ internal static class Program
         Page(handled, html, web);
         Fields(sent, commands, Path.Combine(prototype, "IpcRouter.cs"));
         Generated(web);
+
+        Console.WriteLine("\n[wire] 线上格式：页面读到的是小写键");
+        // 这一条防的是一类看不见的错：宿主序列化出 Steps/TtftMs，页面读 step.steps 全是 undefined，
+        // 表现成"轨迹有轮次没正文"，而两边都"看起来正常"。所以格式本身要被断言。
+        var wire = JsonSerializer.Serialize(new
+        {
+            turns = new[] { new { RequestId = "r1", Steps = new[] { new { Kind = "user", TtftMs = 12L } } } }
+        }, WireJson.Options);
+        Check("wire keys are camelCase, not PascalCase",
+            wire.Contains("\"steps\"") && wire.Contains("\"kind\"") && wire.Contains("\"ttftMs\"")
+            && !wire.Contains("\"Steps\""), wire);
+        Check("Chinese text is not escaped on the wire",
+            JsonSerializer.Serialize(new { text = "你好" }, WireJson.Options).Contains("你好"));
 
         Console.WriteLine(failures == 0 ? "\nALL PASS" : $"\n{failures} FAILED");
         return failures == 0 ? 0 : 1;

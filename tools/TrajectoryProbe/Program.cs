@@ -120,6 +120,15 @@ internal static class Program
             Check("steps survive the round trip",
                 saved.Turns[0].Steps.Count == built.Steps.Count && saved.Turns[0].Steps.Count > 0,
                 $"{saved.Turns[0].Steps.Count}/{built.Steps.Count}");
+            // 时间轴要能"看出谁在花时间"：每一步都得带着自己在本轮里的位置。
+            Check("every step carries a position on the turn's timeline",
+                saved.Turns[0].Steps.All(step => step.AtMs >= 0),
+                string.Join(",", saved.Turns[0].Steps.Select(step => step.AtMs)));
+            Check("the assistant step sits at its first token, not at the turn end",
+                saved.Turns[0].Steps.Where(step => step.Kind == "assistant" && step.TtftMs is not null)
+                    .All(step => step.AtMs == step.TtftMs),
+                string.Join(",", saved.Turns[0].Steps.Where(step => step.Kind == "assistant")
+                    .Select(step => $"{step.AtMs}/{step.TtftMs}")));
             Check("the round trip keeps step kinds and text",
                 saved.Turns[0].Steps.Any(step => step.Kind == "tool" && step.Name == "list_dir") &&
                 saved.Turns[0].Steps.Any(step => step.Kind == "assistant" && step.Final),
@@ -263,6 +272,10 @@ internal static class Program
             Check("an empty delta is a boundary, not a token",
                 AssistantStream.FirstTokenTime(quiet.Snapshot()) == clock + 400,
                 AssistantStream.FirstTokenTime(quiet.Snapshot())?.ToString() ?? "null");
+            Check("the stream span is the distance between the first and last token",
+                AssistantStream.SpanMs(packed) == 25, AssistantStream.SpanMs(packed).ToString());
+            Check("a stream with one token has no span", AssistantStream.SpanMs(quiet.Snapshot()) == 0,
+                AssistantStream.SpanMs(quiet.Snapshot()).ToString());
             Check("an empty delta alone is not a token",
                 !AssistantStream.IsTokenDelta(ProbeChunk("text-delta", 0, string.Empty))
                 && AssistantStream.IsTokenDelta(ProbeChunk("text-delta", 0, "字")));

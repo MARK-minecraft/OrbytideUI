@@ -90,3 +90,21 @@ tools\run-tests.ps1        1067 checks passed in 120.7s
 
 `TrajectoryProbe` 编译的是**产品同一份源码**（`prototype\Trajectory.cs`、`prototype\Session\*.cs`），
 不是另写一遍规则——否则「探针绿、产品红」只是时间问题。
+
+## 7. 看得见这一层（第 26 轮）
+
+上面的日志与计时流解决的是「事实在不在」；这一轮解决的是「事实看不看得见」。
+
+- **线上格式统一为 camelCase**（`Ipc/WireJson.cs`）。在此之前，页面读 `step.steps`
+  拿到的是 `undefined`——轨迹页因此「有轮次没正文」，聊天气泡因此只剩空框。
+  这不是两个 bug，是一个：两侧都「看起来正常」，只有格式本身能断言。
+- **时长带**：输入/模型/工具三条泳道，`atMs` 定位、`ms` 定宽。模型段用
+  `AssistantStream.SpanMs`（首 token → 末 token），不是估算。
+- **四个视图开关**：时长、轮次、步骤、子调用。子调用是空的且明说空的——
+  本版没有子代理，不拿一个假筛子糊弄。
+- **输入框下面那行**：轮/步、tok/s、累计 token 与缓存命中、上下文占用。
+  上下文改用「上一次请求真实发出去的 inputTokens」，不再扫聊天区字符。
+
+验证：`IpcProbe 35` / `TrajectoryProbe 58` / `WebProbe 355`，Debug 与 Release 均 0 警告。
+截图见 `tools/WebProbe/shot.mjs`（jsdom 快照 + Edge 无头），数据是用户自己的那轮
+「写纳西妲恋爱小说」。

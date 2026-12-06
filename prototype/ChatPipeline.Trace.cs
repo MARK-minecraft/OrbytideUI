@@ -64,6 +64,7 @@ public sealed partial class MainWindow
             stats = new
             {
                 rounds = document?.Turns.Count ?? 0,
+                steps = document?.Turns.Sum(turn => turn.Steps.Count) ?? 0,
                 toolCalls = document?.Turns.Sum(turn => turn.ToolCalls) ?? 0,
                 inputTokens = document?.Turns.Sum(turn => turn.InputTokens) ?? 0,
                 outputTokens = document?.Turns.Sum(turn => turn.OutputTokens) ?? 0,
@@ -91,6 +92,7 @@ public sealed partial class MainWindow
                 stats = new
                 {
                     rounds = document?.Turns.Count ?? 0,
+                    steps = document?.Turns.Sum(turn => turn.Steps.Count) ?? 0,
                     toolCalls = document?.Turns.Sum(turn => turn.ToolCalls) ?? 0,
                     inputTokens = document?.Turns.Sum(turn => turn.InputTokens) ?? 0,
                     outputTokens = document?.Turns.Sum(turn => turn.OutputTokens) ?? 0,

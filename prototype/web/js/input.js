@@ -93,6 +93,14 @@ try {
 } catch { /* 隐私模式忽略 */ }
 $$('#pageTabs button').forEach(button => button.addEventListener('click', () => setPage(button.dataset.page, true)));
 $('#trailFilter').addEventListener('input', renderTrail);
+// 四个视图开关改变的是"怎么读这份证据"，不是数据本身：只存偏好，不重发请求。
+$$('#trailSwitches button').forEach(button => button.addEventListener('click', () => {
+  const key = `trail${button.dataset.tr[0].toUpperCase()}${button.dataset.tr.slice(1)}`;
+  savePrefs({ [key]: !trailView(key) });
+  if (button.dataset.tr === 'subs' && trailView('trailSubs')) {
+    showToast('本版 Agent 没有子代理：工具都由主进程直接执行，这里只会剩下空列表');
+  }
+}));
 $('#trailClear').addEventListener('click', () => {
   if (!confirm('清空这一份对话的轨迹文件？对话本身不会被删除。')) return;
   post('trajectory.clear', { requestId: `tr-${Date.now().toString(36)}` });

@@ -78,6 +78,8 @@ function showEmpty() {
   setSendBusy(false);
   setPage('chat');
   trailReset();
+  // 新对话没有上一份的轮次：统计行必须跟着归零，而不是把上一个对话的成绩带过来。
+  state.trajectory = { conversationId: '', title: '', turns: [], stats: {} };
   if (typeof renderStartGuide === 'function') renderStartGuide();
   totals = { inputTokens: 0, outputTokens: 0, cachedTokens: 0, costUsd: 0, requests: 0 };
   stopStreamClock();
@@ -325,18 +327,62 @@ function appendFixAction(row, failure) {
   hint.textContent = /密钥|模型|服务|Ollama|连接/.test(failure) ? '填好之后重新发送即可' : '';
   if (hint.textContent) bar.append(hint);
 }
-function renderContextChip() {
-  const used = estimateTokens();
+function contextUsage() {
+  // 优先用上一次请求真实发出去的输入 token：那才是"模型这一眼看见了多少"。
+  // 还没有请求时退回聊天区估算，并且用 ~ 说明它是估的。
+  const reported = Number(lastCallMeta.inputTokens) || 0;
+  const used = reported > 0 ? reported : estimateTokens();
+  const estimated = reported <= 0;
   const max = activeMaxInput || 0;
+  return { used, max, estimated, pct: max ? Math.min(100, Math.round(used / max * 100)) : 0 };
+}
+/* 输入框下面这一行数字全部来自真实事件，不是装饰：
+   轮/步来自落盘的会话日志（trajectory.stats），tok/s 与缓存命中来自 chat.usage，
+   上下文占用按宿主同一套宽字符权重估。没有数据时整行不显示——空着比填 0 诚实。 */
+function renderRunStats() {
+  const box = $('#runStats');
+  if (!box) return;
+  const stats = state.trajectory?.stats || {};
+  const rounds = Number(stats.rounds) || 0;
+  const steps = Number(stats.steps) || 0;
+  const tok = (totals.inputTokens || 0) + (totals.outputTokens || 0);
+  const cached = totals.inputTokens > 0 ? Math.round((totals.cachedTokens || 0) / totals.inputTokens * 100) : 0;
+  const rate = Number(lastCallMeta.tokensPerSecond) || 0;
+  const show = app.dataset.state === 'chat' && (rounds > 0 || tok > 0 || activeMaxInput > 0);
+  box.hidden = !show;
+  if (!show) return;
+  const roundsEl = $('#rsRounds');
+  if (roundsEl) {
+    roundsEl.innerHTML = rounds
+      ? `⟳ <b>${rounds} 轮 ${steps} 步</b>${rate ? ` · ${rate.toFixed(0)} tok/s` : ''}`
+      : '';
+    roundsEl.hidden = !rounds;
+  }
+  const tokensEl = $('#rsTokens');
+  if (tokensEl) {
+    tokensEl.innerHTML = tok
+      ? `▦ <b>${fmtTok(tok)} tok</b>${cached ? ` · 缓存命中 ${cached}%` : ''}`
+      : '';
+    tokensEl.hidden = !tok;
+  }
+}
+function renderContextChip() {
   const chip = $('#contextChip');
   if (!chip) return;
+  const { used, max, pct, estimated } = contextUsage();
   // 空对话、又没有模型元数据时，它只是一个没有数字的空标签——看起来像坏掉的控件。
-  chip.hidden = app.dataset.state !== 'chat' || (!used && !max);
-  if (chip.hidden) return;
-  if (!max) { chip.textContent = `上下文 ~${fmtTok(used)}`; return; }
-  const pct = Math.min(100, Math.round(used / max * 100));
+  const show = app.dataset.state === 'chat' && !!(used || max);
+  chip.hidden = !show;
+  if (!show) { renderRunStats(); return; }
   // Without real metadata the window is a documented fallback, not a measurement.
-  chip.textContent = budgetEstimated ? `上下文 ~${pct}%（估算）` : `上下文 ${pct}%`;
+  const rough = budgetEstimated || estimated;
+  chip.textContent = max
+    ? `◔ ${rough ? `~${pct}%（估算）` : `${pct}%`}`
+    : `◔ ~${fmtTok(used)}`;
+  chip.title = max
+    ? `上下文已用 ${budgetEstimated ? '约 ' : ''}${pct}%：${fmtTok(used)} / ${fmtTok(max)}（点击看明细）`
+    : '上下文占用（点击看明细）';
+  renderRunStats();
 }
 function showUsagePopover() {
   const pop = $('#usagePop');

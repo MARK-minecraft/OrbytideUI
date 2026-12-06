@@ -366,29 +366,56 @@ body:not([data-developer="1"]) #modeHint { display: none; }
 .kb-warn{color:#b26a00}
 
 
-/* ---------- 轨迹页（工单 09） ----------
-   一轮一张卡：轮次头（时长/调用/token）+ 步骤行（系统、用户、上下文、助手、工具）。
-   长正文折叠，工具输出可滚动——轨迹是给人事后对照的，不是第二份聊天记录。 */
-.trail-stats{display:flex;flex-wrap:wrap;gap:12px;font:10.5px var(--mono);color:var(--fg2)}
+/* ---------- 轨迹页（工单 09 · 对照视图） ----------
+   三样东西：视图开关、时长条、步骤列表。
+   时长条把每一步摆到它真实发生的位置（atMs）与宽度（ms）上；
+   步骤列表按轮分隔，行内只留类型、内容、路径与耗时。
+   这一页是拿来事后对照的，不是第二份聊天记录。 */
+.trswitch{display:flex;gap:2px;flex:none;padding:2px;border:1px solid var(--line);border-radius:9px;background:var(--surface)}
+.trswitch button{padding:5px 9px;border-radius:7px;color:var(--fg3);font:11px/1.45 var(--mono);white-space:nowrap;transition:background var(--dur),color var(--dur)}
+.trswitch button:hover{background:var(--hover);color:var(--fg2)}
+.trswitch button.on{background:var(--bg);color:var(--fg);box-shadow:0 1px 2px #0000001f}
+/* 空的子调用开关不必看起来像坏的：压暗一点，说明它现在没有内容可筛。 */
+.trswitch button.empty{opacity:.6}
+
+.trail-time{padding:10px 2px 12px;margin-bottom:8px;border-bottom:1px solid var(--line);overflow-x:auto}
+.trail-time[hidden]{display:none}
+.tl{display:grid;gap:4px;min-width:460px}
+.tl-lane{display:flex;align-items:center;gap:8px}
+.tl-tag{flex:0 0 26px;width:26px;text-align:right;font:9.5px var(--mono);color:var(--fg3)}
+.tl-track{position:relative;flex:1;display:flex;gap:6px;height:10px}
+.tl-seg{position:relative;height:100%;min-width:8px;border-radius:3px;background:color-mix(in srgb,var(--line) 52%,transparent)}
+.tl-blk{position:absolute;top:0;bottom:0;min-width:3px;border-radius:1.5px;cursor:pointer}
+.tl-blk:hover{box-shadow:0 0 0 2px color-mix(in srgb,var(--fg) 24%,transparent)}
+.tl-blk.it-input{background:#8fa6cf}
+.tl-blk.it-model{background:#7cbd8b}
+.tl-blk.it-tool{background:#dfa14c}
+.tl-blk.it-tool.bad{background:#e8837d}
+
+.trail-stats{display:flex;flex-wrap:wrap;gap:10px;font:10.5px var(--mono);color:var(--fg2)}
 .trail-stats .muted{color:var(--fg3)}
-.tturn{margin:0 0 10px;border:1px solid var(--line);border-radius:12px;background:var(--surface);overflow:hidden}
-.tturn.live{border-style:dashed;background:transparent}
-.tturn>summary{display:flex;align-items:center;gap:8px;padding:9px 12px;cursor:pointer;list-style:none;font-size:12px;color:var(--fg2)}
+
+/* 轮次头是一条淡色横带，不是卡片：一页十几轮，边框会把列表切碎。 */
+.tturn{margin:0;border:0;background:transparent}
+.tturn+.tturn{margin-top:12px}
+.tturn>summary{display:flex;align-items:center;gap:8px;padding:5px 10px;border-radius:7px;background:color-mix(in srgb,var(--line) 34%,transparent);list-style:none;font:10.5px var(--mono);color:var(--fg3);cursor:pointer}
 .tturn>summary::-webkit-details-marker{display:none}
-.tturn>summary::after{content:"›";margin-left:auto;color:var(--fg3);transition:transform var(--dur)}
-.tturn[open]>summary::after{transform:rotate(90deg)}
-.tturn>summary b{color:var(--fg);font-size:12.5px;font-weight:600}
-.tturn-head{display:flex;align-items:center;gap:8px;padding:9px 12px;font-size:12px;color:var(--fg2)}
-.tturn-head b{color:var(--fg);font-size:12.5px}
-.tmode{padding:1px 6px;border:1px solid var(--line);border-radius:5px;font:10px var(--mono);color:var(--fg3)}
-.tmuted{font:10.5px var(--mono);color:var(--fg3)}
-.tflag{font:10px var(--mono);padding:1px 6px;border-radius:5px}
+.tturn>summary b{color:var(--fg2);font-size:11px;font-weight:600}
+.tturn-head{display:flex;align-items:center;gap:8px;padding:5px 10px;border-radius:7px;background:color-mix(in srgb,var(--line) 34%,transparent);font:10.5px var(--mono);color:var(--fg3)}
+.tturn-head b{color:var(--fg2);font-size:11px}
+.tturn.flat>.tsteps{padding-top:0}
+.tmode{padding:1px 6px;border:1px solid var(--line);border-radius:5px;font:9.5px var(--mono);color:var(--fg3)}
+.tmuted{font:10px var(--mono);color:var(--fg3)}
+.tflag{font:9.5px var(--mono);padding:1px 6px;border-radius:5px}
 .tflag.live{color:var(--accent);background:color-mix(in srgb,var(--accent) 12%,transparent)}
 .tflag.bad{color:#f28b82;background:color-mix(in srgb,#f28b82 12%,transparent)}
 .tflag.warn{color:#e8a33d;background:color-mix(in srgb,#e8a33d 12%,transparent)}
-.tsteps{padding:2px 12px 10px;border-top:1px solid var(--line)}
-.tsrow{display:grid;grid-template-columns:54px minmax(0,1fr) auto;gap:10px;align-items:start;padding:7px 0;border-bottom:1px dashed color-mix(in srgb,var(--line) 65%,transparent)}
-.tsrow:last-child{border-bottom:0}
+.tsteps{padding:2px 0 0}
+/* 四列：类型、内容、路径、耗时。路径单独一列，是为了让"动了哪个文件"一眼可扫。 */
+.tsrow{display:grid;grid-template-columns:64px minmax(0,1fr) auto auto;gap:10px;align-items:start;padding:6px 8px;border-radius:5px;box-shadow:inset 0 -1px 0 color-mix(in srgb,var(--line) 52%,transparent)}
+.tsrow:hover{background:color-mix(in srgb,var(--line) 22%,transparent)}
+.tsrow.hit{animation:trail-hit 1.2s ease}
+@keyframes trail-hit{0%,32%{background:color-mix(in srgb,var(--accent) 22%,transparent)}100%{background:transparent}}
 .tk{padding-top:2px;font:10px var(--mono);letter-spacing:.05em;color:var(--fg3)}
 .k-user .tk{color:var(--accent)}
 .k-assistant .tk{color:#81c995}
@@ -397,7 +424,10 @@ body:not([data-developer="1"]) #modeHint { display: none; }
 .tval{min-width:0;font-size:12px;line-height:1.65;color:var(--fg2);overflow-wrap:anywhere}
 .tpre{margin:0;white-space:pre-wrap;font:11.5px/1.65 var(--mono);color:var(--fg2)}
 .tpre.toolout{max-height:220px;overflow:auto}
-.tsargs{margin-bottom:3px;font:10.5px var(--mono);color:var(--fg3);overflow-wrap:anywhere}
+/* 工具参数压成一行：完整参数在 title 里，正文留给输出。 */
+.targs{display:block;margin-bottom:2px;font:10px/1.5 var(--mono);color:var(--fg3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tpath{max-width:240px;padding-top:1px;font:9.5px/1.5 var(--mono);color:var(--fg3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tmeta{display:flex;flex-wrap:wrap;gap:6px;margin-top:3px}
 .tlabel{display:block;margin-bottom:2px;font:10px var(--mono);color:var(--fg3)}
 .tmore summary{cursor:pointer;list-style:none;color:var(--fg2);font-size:11.5px}
 .tmore summary::-webkit-details-marker{display:none}

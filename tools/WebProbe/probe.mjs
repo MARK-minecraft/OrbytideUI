@@ -1330,6 +1330,40 @@ check('opening the trajectory page asks the host for the saved trace',
   trailSent.some(message => message && message.type === 'trajectory.get'),
   JSON.stringify(trailSent.map(m => m.type)));
 
+// 四个开关改变的是视图，不是数据：它们必须真的改变页面，而不是画在那里好看。
+const trSwitches = [...document.querySelectorAll('#trailSwitches button')];
+check('the trajectory offers four view switches', trSwitches.length === 4,
+  trSwitches.map(b => b.textContent).join('/'));
+check('time, rounds and steps start on',
+  trSwitches.slice(0, 3).every(b => b.classList.contains('on')),
+  trSwitches.map(b => b.className).join('|'));
+check('the timeline draws one lane per kind of time',
+  document.querySelectorAll('#trailTime .tl-lane').length === 3);
+check('the timeline puts every step on a lane',
+  document.querySelectorAll('#trailTime .tl-blk').length === 6,
+  String(document.querySelectorAll('#trailTime .tl-blk').length));
+
+trSwitches[2].click();
+await wait(20);
+check('turning steps off leaves only the conversation',
+  !document.querySelector('#trailList .tsrow.k-tool') && !!document.querySelector('#trailList .tsrow.k-user'));
+trSwitches[2].click();
+await wait(20);
+trSwitches[1].click();
+await wait(20);
+check('turning rounds off flattens the turns',
+  !/第 1 轮/.test(document.querySelector('#trailList').textContent));
+trSwitches[1].click();
+await wait(20);
+trSwitches[0].click();
+await wait(20);
+check('turning time off hides the timeline', document.querySelector('#trailTime').hidden === true);
+trSwitches[0].click();
+await wait(20);
+check('turning time back on redraws every block',
+  document.querySelector('#trailTime').hidden === false
+  && document.querySelectorAll('#trailTime .tl-blk').length === 6);
+
 window.eval("setPage('chat'); savePrefs({ stepDetail: 'detailed', collapsedReply: 'all', collapseSteps: 'answer', busySend: 'queue', fontSize: 14, theme: 'auto' })");
 
 console.log('\n[19] 任务引擎：能选，且说清楚为什么有时候选不了');
@@ -1416,6 +1450,44 @@ await wait(20);
 check('a turn-end transcript updates the cache without repainting',
   thread.innerHTML === beforeTurn && window.eval("state.transcript.length") === 1);
 window.eval("showEmpty();");
+
+console.log('\n[21] 输入框下面那行数字来自真实事件');
+// 轮/步来自落盘的会话日志，速率与缓存命中来自 chat.usage，上下文是同一套估算。
+// 这一行常驻，不是开发者模式的仪表盘：它回答的是"这次对话花了多少"。
+window.eval("showEmpty(); setPage('chat'); requestId = '';");
+await wait(20);
+window.handleMessage({ data: { type: 'chat.transcript', payload: {
+  conversationId: 'c1', source: 'log', reason: 'open',
+  entries: [
+    { seq: 1, role: 'user', text: '走一趟' },
+    { seq: 2, role: 'assistant', text: '好', ttftMs: 600, deltaCount: 3 }
+  ] } } });
+await wait(30);
+window.handleMessage({ data: { type: 'trajectory.state', payload: {
+  conversationId: 'c1', title: 'x',
+  turns: [{ requestId: 'r1', durationMs: 2000,
+    steps: [{ kind: 'user', text: '走一趟' }, { kind: 'assistant', text: '好' }] }],
+  stats: { rounds: 1, steps: 2, toolCalls: 0, inputTokens: 1200, outputTokens: 300, durationMs: 2000 }
+} } });
+await wait(20);
+window.handleMessage({ data: { type: 'chat.usage', payload: {
+  requestId: '', inputTokens: 1200, outputTokens: 300, cachedTokens: 216, tokensPerSecond: 55.4,
+  totals: { inputTokens: 1200, outputTokens: 300, cachedTokens: 216, costUsd: 0, requests: 1 }
+} } });
+await wait(20);
+const runStats = document.querySelector('#runStats');
+check('the composer shows a run statistics line', runStats.hidden === false);
+check('the run statistics count turns and steps', /1 轮 2 步/.test(runStats.textContent), runStats.textContent);
+check('the run statistics report the measured rate', /55 tok\/s/.test(runStats.textContent), runStats.textContent);
+check('the run statistics report tokens and cache hits', /缓存命中 18%/.test(runStats.textContent), runStats.textContent);
+check('the context share sits in the same line', /◔/.test(runStats.textContent), runStats.textContent);
+// 空字形也是「有 ◔」，所以这里要求后面跟着一个数字：出过「变量没定义、静默留空」的错。
+check('the context share carries a number, not just a glyph',
+  /◔\s*~?\d/.test(document.querySelector('#contextChip').textContent),
+  document.querySelector('#contextChip').textContent);
+window.eval("showEmpty()");
+await wait(10);
+check('an empty conversation hides the whole line', document.querySelector('#runStats').hidden === true);
 
 console.log(failures === 0 ? '\nALL PASS' : `\n${failures} FAILED`);
 dom.window.close();

@@ -9,6 +9,7 @@
   <ItemGroup>
     <!-- The contract itself, and the renderer, so a stale generated file is detected in-process. -->
     <Compile Include="..\..\prototype\Ipc\Contracts.cs" Link="Contracts.cs" />
+    <Compile Include="..\..\prototype\Ipc\WireJson.cs" Link="WireJson.cs" />
     <Compile Include="..\IpcGen\Artifacts.cs" Link="Artifacts.cs" />
   </ItemGroup>
 </Project>

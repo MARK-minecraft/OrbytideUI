@@ -52,17 +52,24 @@
             <button class="btn tiny" id="startGuideSkip">我自己来</button>
           </div>
         </div>
-        <form class="composer" id="heroComposer"><div class="queuebar" id="queueBar" hidden><span class="qb-tag">排队中</span><span class="qb-text" id="queueText"></span><span class="qb-acts"><button class="qb-btn" type="button" id="queueNow" title="停止当前回答，立即发送这一条">立即发送</button><button class="qb-btn" type="button" id="queueEdit" title="把这一条放回输入框再改">编辑</button><button class="qb-btn qb-x" type="button" id="queueDrop" title="取消这一条，不再发送">取消</button></span></div><div class="modebar"><div class="seg" id="modeSeg" role="tablist" aria-label="对话模式"><button type="button" data-mode="chat" class="on" title="普通对话">对话</button><button type="button" data-mode="agent" title="Agent 模式">Agent</button></div><span class="modehint" id="modeHint"></span></div><div class="attach-strip" id="attachStrip" hidden></div><textarea id="heroInput" rows="1" placeholder="描述你的想法，或拖入 / 粘贴图片与文件…"></textarea><div class="composer-bar"><button class="chip" type="button" id="attachBtn" title="添加图片或文件">＋ 附件</button><input type="file" id="attachFile" multiple hidden><button class="chip" type="button" id="searchBtn" title="本次提问先搜索工作区，再回答（任何模式都能用）">⌕ 搜索</button><button class="chip" type="button" id="ragBtn" title="让回答基于知识库；默认关闭，不会把普通聊天偷偷发给知识库">知识库：关</button><select class="chip" id="ragWorkspace" hidden title="选择知识空间"></select><button class="chip" type="button" id="contextChip" title="查看上下文占用">上下文</button><button class="send" type="submit" aria-label="发送"><svg viewBox="0 0 16 16"><path d="M8 12.5v-9M4.2 7.3 8 3.5l3.8 3.8"/></svg></button></div></form>
+        <form class="composer" id="heroComposer"><div class="queuebar" id="queueBar" hidden><span class="qb-tag">排队中</span><span class="qb-text" id="queueText"></span><span class="qb-acts"><button class="qb-btn" type="button" id="queueNow" title="停止当前回答，立即发送这一条">立即发送</button><button class="qb-btn" type="button" id="queueEdit" title="把这一条放回输入框再改">编辑</button><button class="qb-btn qb-x" type="button" id="queueDrop" title="取消这一条，不再发送">取消</button></span></div><div class="modebar"><div class="seg" id="modeSeg" role="tablist" aria-label="对话模式"><button type="button" data-mode="chat" class="on" title="普通对话">对话</button><button type="button" data-mode="agent" title="Agent 模式">Agent</button></div><span class="modehint" id="modeHint"></span></div><div class="attach-strip" id="attachStrip" hidden></div><textarea id="heroInput" rows="1" placeholder="描述你的想法，或拖入 / 粘贴图片与文件…"></textarea><div class="composer-bar"><button class="chip" type="button" id="attachBtn" title="添加图片或文件">＋ 附件</button><input type="file" id="attachFile" multiple hidden><button class="chip" type="button" id="searchBtn" title="本次提问先搜索工作区，再回答（任何模式都能用）">⌕ 搜索</button><button class="chip" type="button" id="ragBtn" title="让回答基于知识库；默认关闭，不会把普通聊天偷偷发给知识库">知识库：关</button><select class="chip" id="ragWorkspace" hidden title="选择知识空间"></select><button class="send" type="submit" aria-label="发送"><svg viewBox="0 0 16 16"><path d="M8 12.5v-9M4.2 7.3 8 3.5l3.8 3.8"/></svg></button></div><div class="runstats" id="runStats" hidden><span class="rs" id="rsRounds" title="本段对话的轮次与步骤"></span><span class="rs" id="rsTokens" title="本段对话累计 token 与缓存命中"></span><button class="rs rs-ctx" type="button" id="contextChip" title="查看上下文占用"></button></div></form>
         <div class="hint">Enter 发送 · Shift+Enter 换行 · 拖入或粘贴图片/文件 · /model 获取模型 · /compact 压缩上下文 · Ctrl+B 折叠导航</div>
       </section>
       <section class="thread" id="thread" hidden><div id="messages"></div><div class="summary" id="summary" hidden></div></section>
       <section class="trailpane" id="trailPane" hidden>
         <div class="trail-head">
-          <div class="trail-stats" id="trailStats"></div>
+          <div class="trswitch" id="trailSwitches" role="group" aria-label="轨迹视图">
+            <button type="button" data-tr="time" title="时长条：每一步在这一轮里占多少毫秒">时长</button>
+            <button type="button" data-tr="rounds" title="按轮分组，每轮一条分隔">轮次</button>
+            <button type="button" data-tr="steps" title="展开系统提示、上下文与每次工具调用">步骤</button>
+            <button type="button" data-tr="subs" title="只看子代理发起的调用">子调用</button>
+          </div>
           <div class="search"><span style="color:var(--fg3)">⌕</span><input id="trailFilter" placeholder="搜索步骤、工具名、输出…" aria-label="搜索轨迹"></div>
           <div class="grow"></div>
+          <div class="trail-stats" id="trailStats"></div>
           <button class="btn tiny" id="trailClear" title="删除这一份对话的轨迹文件">清空</button>
         </div>
+        <div class="trail-time" id="trailTime" hidden></div>
         <div class="trail" id="trailList"></div>
       </section>
       <div class="dock" id="dock" hidden><div id="dockSlot"></div><div class="meta">回答由所选模型生成，请核对重要内容。</div></div>

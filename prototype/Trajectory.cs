@@ -32,6 +32,12 @@ internal sealed class TrajectoryStep
     public long Ms { get; set; }
     /// <summary>1-based model round this step belongs to; 0 for input that preceded any round.</summary>
     public int Round { get; set; }
+    /// <summary>
+    /// 这一步相对**本轮开始**的毫秒偏移。时间轴靠它把步骤摆在真实位置上：
+    /// 没有偏移，几个 0 ms 的步骤只会挤在最左边，看起来像"什么都没花时间"。
+    /// 它来自事件时间戳，不是按步数平均出来的。
+    /// </summary>
+    public long AtMs { get; set; }
     /// <summary>True for the assistant text that ended the turn.</summary>
     public bool Final { get; set; }
 
@@ -195,7 +201,10 @@ internal sealed class TrajectoryBuilder
                 if (AssistantStream.FirstTokenTime(records) is { } first)
                 {
                     step.TtftMs = Math.Max(0, first - startedAtMs);
+                    step.AtMs = step.TtftMs.Value;
                 }
+                // 生成跨度：首 token 到末 token 的真实间隔。时间轴用它画"模型"那一段。
+                step.Ms = AssistantStream.SpanMs(records);
             }
         }
 
@@ -255,6 +264,8 @@ internal sealed class TrajectoryBuilder
     {
         var empty = string.IsNullOrWhiteSpace(step.Text) && string.IsNullOrWhiteSpace(step.Args);
         if (empty) return;
+        // 每一步落在这一轮的第几毫秒：系统提示、检索、工具输出各有自己的时刻。
+        if (step.AtMs == 0) step.AtMs = Math.Max(0, Now() - startedAtMs);
         turn.Steps.Add(step);
     }
 
@@ -737,7 +748,8 @@ internal sealed class TrajectoryStore
                             Kind = "assistant",
                             Label = "助手",
                             Text = text,
-                            Round = round
+                            Round = round,
+                            AtMs = Math.Max(0, item.Time - turnStartTime)
                         };
                         if (item.Data["stream"] is JsonArray streamArray)
                         {
@@ -750,7 +762,10 @@ internal sealed class TrajectoryStore
                                 if (AssistantStream.FirstTokenTime(records) is { } first)
                                 {
                                     step.TtftMs = Math.Max(0, first - turnStartTime);
+                                    // 模型段从第一个 token 起算：等模型的那 8 秒属于"模型"，不属于装配。
+                                    step.AtMs = step.TtftMs.Value;
                                 }
+                                step.Ms = AssistantStream.SpanMs(records);
                             }
                         }
                         current.Steps.Add(step);
@@ -768,7 +783,8 @@ internal sealed class TrajectoryStore
                             Kind = "system",
                             Label = "系统提示词",
                             Text = text,
-                            Round = round
+                            Round = round,
+                            AtMs = Math.Max(0, item.Time - turnStartTime)
                         });
                     }
                     else if (kind == "context")
@@ -778,7 +794,8 @@ internal sealed class TrajectoryStore
                             Kind = "context",
                             Label = item.Data["label"]?.GetValue<string>() ?? "上下文",
                             Text = text,
-                            Round = round
+                            Round = round,
+                            AtMs = Math.Max(0, item.Time - turnStartTime)
                         });
                     }
                     else
@@ -788,7 +805,8 @@ internal sealed class TrajectoryStore
                             Kind = "user",
                             Label = "用户",
                             Text = text,
-                            Round = round
+                            Round = round,
+                            AtMs = Math.Max(0, item.Time - turnStartTime)
                         });
                         if (current.User.Length == 0) current.User = text;
                     }
@@ -823,6 +841,10 @@ internal sealed class TrajectoryStore
                         Ok = message?["isError"] is not JsonValue flag || !flag.TryGetValue<bool>(out var bad) || !bad,
                         Text = TextOf(message),
                         Ms = call.Time > 0 ? Math.Max(0, item.Time - call.Time) : 0,
+                        // 工具有两个时刻：发起与返回。时间轴上它占的是"发起那一刻"起的一段。
+                        AtMs = call.Time > turnStartTime
+                            ? Math.Max(0, call.Time - turnStartTime)
+                            : Math.Max(0, item.Time - turnStartTime),
                         Round = call.Round
                     });
                     break;

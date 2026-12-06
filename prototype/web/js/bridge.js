@@ -136,6 +136,10 @@ function handleMessage(event) {
         ? stream.chars / 2.4 / Math.max(0.1, (performance.now() - stream.startedAt) / 1000)
         : 0;
       const finalRate = Number.isFinite(reported) && reported > 0 ? reported : measured;
+      // 输入框下面那行要用同一个速率：状态栏是"这一刻"，统计行是"这一次"。
+      lastCallMeta.tokensPerSecond = finalRate;
+      // 上下文占用取这一次真实发出去的输入量，而不是重画后的字符估算。
+      lastCallMeta.inputTokens = Number(payload.inputTokens) || lastCallMeta.inputTokens;
       $('#connectionStatus').textContent = finalRate > 0 && state.developerMode
         ? `已完成 · ${state.selectedModelId} · ${finalRate.toFixed(1)} tok/s`
         : `已完成 · ${state.selectedModelId}`;

@@ -49,7 +49,7 @@ let crashLog = '';
 let retriedRequests = new Set();
 let pendingAttachments = [];
 let totals = { inputTokens: 0, outputTokens: 0, cachedTokens: 0, costUsd: 0, requests: 0 };
-let lastCallMeta = { model: '', provider: '', api: '', host: '', durationMs: 0, at: '', mode: 'chat', injected: 0 };
+let lastCallMeta = { model: '', provider: '', api: '', host: '', durationMs: 0, at: '', mode: 'chat', injected: 0, tokensPerSecond: 0, inputTokens: 0 };
 let requestId = '';
 // 用户在上一条还在生成时又按了发送：这条留在这里，等 chat.cancelled 回来再自动发出。
 let queuedSendText = '';
@@ -77,7 +77,8 @@ const PREF_DEFAULTS = {
   theme: 'auto',            // light | dark | auto
   fontSize: 14,             // 会话正文，12–18px
   stepDetail: 'detailed',   // detailed | simple | hidden
-  collapseSteps: 'answer',  // answer | never
+  // 轨迹页打开时步骤默认摊开：这一页就是来看过程的，先折叠等于先藏起来。
+  collapseSteps: 'never',   // answer | never
   collapsedReply: 'all',    // all | final
   busySend: 'queue',        // queue | interrupt
   perfDetail: 'detailed'    // detailed | simple | hide

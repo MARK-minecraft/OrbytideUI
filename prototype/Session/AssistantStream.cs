@@ -507,6 +507,54 @@ internal static class AssistantStream
     public static long? RunFirstVisibleTime(StreamRecord run)
         => run.Type == "tool-call-chunks" ? null : FirstMemberTime(run, HasNonWhitespace);
 
+    /// <summary>
+    /// 这段流从第一个 token 到最后一个 token 的跨度（毫秒）。
+    /// 时间轴上的"模型"段就是它：不是猜的平均速率，是两个真实时间戳之差。
+    /// </summary>
+    public static long SpanMs(IReadOnlyList<StreamRecord> stream)
+    {
+        long? first = null;
+        var last = 0L;
+        foreach (var record in stream)
+        {
+            if (record.Type == "chunk")
+            {
+                if (IsTokenDelta(record.Chunk ?? new JsonObject()))
+                {
+                    first ??= record.Time;
+                    last = record.Time;
+                }
+                continue;
+            }
+
+            if (record.Type == "tool-call-chunks" && record.HasName)
+            {
+                first ??= record.Time0;
+                last = LastMemberTime(record);
+                continue;
+            }
+
+            // 空成员是边界，不是 token：跳过它才和 FirstTokenTime 说的是同一件事。
+            var members = record.Type == "tool-call-chunks" ? record.Args : record.Texts;
+            var time = record.Time0;
+            for (var index = 0; index < members.Count; index++)
+            {
+                if (index > 0) time += record.Dt[index - 1];
+                if (members[index].Length == 0) continue;
+                first ??= time;
+                last = time;
+            }
+        }
+        return first is null ? 0 : Math.Max(0, last - first.Value);
+    }
+
+    private static long LastMemberTime(StreamRecord run)
+    {
+        var time = run.Time0;
+        foreach (var gap in run.Dt) time += gap;
+        return time;
+    }
+
     /// <summary>整段流的字符数（正文 + 推理 + 工具参数），用于统计条。</summary>
     public static int CharCount(IReadOnlyList<StreamRecord> stream)
     {

@@ -33,7 +33,7 @@ public sealed partial class MainWindow
 
         try
         {
-            coreWebView.PostWebMessageAsJson(JsonSerializer.Serialize(new { type, payload }));
+            coreWebView.PostWebMessageAsJson(JsonSerializer.Serialize(new { type, payload }, WireJson.Options));
             return true;
         }
         catch (COMException exception)
@@ -45,11 +45,7 @@ public sealed partial class MainWindow
         }
     }
 
-    private static readonly JsonSerializerOptions PayloadOptions = new()
-    {
-        PropertyNameCaseInsensitive = true,
-        NumberHandling = JsonNumberHandling.AllowReadingFromString
-    };
+    private static JsonSerializerOptions PayloadOptions => WireJson.Options;
 
     private static string GetString(JsonElement element, string propertyName) =>
         element.ValueKind == JsonValueKind.Object
