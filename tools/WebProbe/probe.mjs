@@ -1114,12 +1114,63 @@ await wait(30);
 check('queue mode does not cancel the running answer',
   !chatOutbox.some(m => m.type === 'chat.cancel'), JSON.stringify(chatOutbox.map(m => m.type)));
 check('queue mode keeps the text until the turn ends', window.eval('queuedSendText') === '排队的那条');
+// 队列不能只在内存里：用户得看见「哪一条在等」，否则它和丢掉没有区别。
+check('the queued message is visible above the composer',
+  document.querySelector('#queueBar').hidden === false &&
+  /排队的那条/.test(document.querySelector('#queueText').textContent),
+  document.querySelector('#queueText').textContent);
 window.handleMessage({ data: { type: 'chat.done', payload: { requestId: 'req-running', rounds: 1, toolCalls: 0, okCalls: 0, chars: 3 } } });
 await wait(140);
 check('queue mode sends the held message when the turn ends',
   chatOutbox.filter(m => m.type === 'chat.send').some(m => m.text === '排队的那条'),
   JSON.stringify(chatOutbox.map(m => m.type + ':' + (m.text || ''))));
 window.eval("requestId = ''; queuedSendText = ''; savePrefs({ busySend: 'interrupt' });");
+
+// 排队那一行上的三个动作必须真的作用在那条消息上，而不只是三颗装饰按钮。
+window.eval("requestId = 'req-q1'; queuedSendText = '编辑我'; renderQueueBar();");
+await wait(10);
+document.querySelector('#queueEdit').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+await wait(10);
+check('editing a queued message puts it back in the input',
+  window.eval('queuedSendText') === '' && composerInput().value === '编辑我',
+  `text=${window.eval('queuedSendText')} input=${composerInput().value}`);
+check('the queue row disappears once it is taken back', document.querySelector('#queueBar').hidden === true);
+
+window.eval("requestId = 'req-q2'; queuedSendText = '撤掉我'; renderQueueBar();");
+await wait(10);
+document.querySelector('#queueDrop').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+await wait(10);
+check('dropping a queued message really cancels it',
+  window.eval('queuedSendText') === '' && document.querySelector('#queueBar').hidden === true);
+
+window.eval("requestId = 'req-q3'; queuedSendText = '立刻发'; renderQueueBar();");
+chatOutbox.length = 0;
+document.querySelector('#queueNow').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+await wait(20);
+check('「立即发送」stops the running answer first',
+  chatOutbox.some(m => m.type === 'chat.cancel' && m.requestId === 'req-q3') &&
+  !chatOutbox.some(m => m.type === 'chat.send'),
+  JSON.stringify(chatOutbox.map(m => m.type)));
+window.eval("requestId = ''; queuedSendText = ''; renderQueueBar();");
+
+// 停止键从浮动卡搬到了输入框右下角：卡没了，停止不能跟着没。
+window.eval("setSendBusy(true)");
+await wait(10);
+check('the send button becomes a stop while generating',
+  document.querySelector('#heroComposer .send').classList.contains('stop') &&
+  document.querySelector('#heroComposer .send').getAttribute('aria-label') === '停止生成');
+window.eval("requestId = 'req-stop'; setSendBusy(true)");
+chatOutbox.length = 0;
+document.querySelector('#heroComposer .send').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+await wait(20);
+check('clicking the stop button cancels instead of sending',
+  chatOutbox.some(m => m.type === 'chat.cancel' && m.requestId === 'req-stop') &&
+  !chatOutbox.some(m => m.type === 'chat.send'),
+  JSON.stringify(chatOutbox.map(m => m.type)));
+window.eval("requestId = ''; setSendBusy(false)");
+check('the button goes back to sending when the turn ends',
+  !document.querySelector('#heroComposer .send').classList.contains('stop') &&
+  document.querySelector('#heroComposer .send').getAttribute('aria-label') === '发送');
 
 // 代码工作区的安装进度曾经借走整条状态栏，卡在 0% 时聊天状态永远看不见。
 document.querySelector('#connectionStatus').textContent = '空闲';
@@ -1154,7 +1205,19 @@ check('an empty conversation does not show a blank context chip', document.query
 
 console.log('\n[18] 通用设置真的改变界面，轨迹页读的是宿主落盘的记录');
 // 设置页那些开关必须连着行为：只画一个下拉框、不改变任何东西，是最难被发现的假实现。
-window.eval("showEmpty(); setPage('chat'); openSettings('general')");
+// 开发者模式是总闸：关着的时候，代理、数据位置、诊断与所有数字都不该出现在页面上。
+window.eval("showEmpty(); setPage('chat'); applyDeveloperMode(false); openSettings('general')");
+await wait(30);
+const generalOff = document.querySelector('#paneGeneral').textContent;
+check('developer mode off hides the performance switch', !generalOff.includes('性能与用量'), generalOff.slice(0, 120));
+check('developer mode off hides the experimental proxy block', !generalOff.includes('打开实验性代理设置'));
+check('developer mode off hides the data paths', !generalOff.includes('根目录'));
+check('developer mode off hides the diagnostics panel', !document.querySelector('#diagBox'));
+check('developer mode off forces the status bar to its quiet form', window.eval("document.body.dataset.perf") === 'hide');
+check('the summary line under the conversation is hidden without developer mode',
+  document.querySelector('#summary').hidden === true);
+
+window.eval("applyDeveloperMode(true)");
 await wait(30);
 const generalNow = document.querySelector('#paneGeneral');
 const generalText = generalNow.textContent;
@@ -1162,6 +1225,11 @@ for (const label of ['主题', '字号', '工作步骤展示', '工作步骤收�
   check(`general settings offers ${label}`, generalText.includes(label), generalText.slice(0, 120));
 }
 check('the version row says which build this is', /当前版本/.test(generalText));
+check('developer mode on really re-renders the switch it just flipped', /当前：开启/.test(generalText));
+check('developer mode on reveals the experimental proxy block', generalText.includes('打开实验性代理设置'));
+check('developer mode on reveals the data paths', generalText.includes('根目录'));
+check('developer mode on reveals the diagnostics panel', !!document.querySelector('#diagBox'));
+check('developer mode on lets the status bar show numbers again', window.eval("document.body.dataset.perf") !== 'hide');
 
 // 字号：滑块必须真的改变会话正文，而不只是写一个数字。
 window.eval("savePrefs({ fontSize: 17 })");

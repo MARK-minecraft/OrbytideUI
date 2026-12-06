@@ -93,7 +93,7 @@ function handleMessage(event) {
       $('#connectionStatus').textContent = `${regenerated ? '正在重新生成' : '正在生成'} · ${payload.model}`;
       $('#saveStatus').textContent = '已保存';
       startStreamClock();
-      dlStart();
+      setSendBusy(true);
       renderContextChip();
       break;
     }
@@ -136,10 +136,15 @@ function handleMessage(event) {
         ? stream.chars / 2.4 / Math.max(0.1, (performance.now() - stream.startedAt) / 1000)
         : 0;
       const finalRate = Number.isFinite(reported) && reported > 0 ? reported : measured;
-      $('#speedStatus').textContent = finalRate > 0 ? `${finalRate.toFixed(1)} tok/s` : '';
+      $('#connectionStatus').textContent = finalRate > 0 && state.developerMode
+        ? `已完成 · ${state.selectedModelId} · ${finalRate.toFixed(1)} tok/s`
+        : `已完成 · ${state.selectedModelId}`;
       // 账单口径只对需要它的人有意义：默认不显示。
       $('#tokenStatus').textContent = state.developerMode
         ? `Token ${fmtTok(payload.inputTokens)} in / ${fmtTok(payload.outputTokens)} out`
+        : '';
+      $('#devStatus').textContent = state.developerMode
+        ? [lastCallMeta.model, lastCallMeta.api, lastCallMeta.host].filter(Boolean).join(' · ')
         : '';
       updateSummary();
       renderContextChip();
@@ -154,6 +159,7 @@ function handleMessage(event) {
       const empty = reportedChars === 0 && (activeAssistantText || '').trim().length === 0;
       requestId = '';
       stopStreamClock();
+      setSendBusy(false);
 
       // 空气泡：一个字符都没有、也没跑过工具，说明是协议抖动而不是拒绝回答。
       // 删掉气泡让后端重试一次；后端会再次校验「没有成功的工具调用」才动手。
@@ -176,13 +182,12 @@ function handleMessage(event) {
       $('#saveStatus').textContent = state.vault === 'unlocked' ? '已加密保存' : (state.developerMode ? '仅当前窗口' : '');
       const elapsed = stream.startedAt ? Math.max(0.1, (performance.now() - stream.startedAt) / 1000) : 0;
       const chars = activeAssistantText.length;
-      // 生成结束后蓝字归零，最终速率只留在接收条里，避免看起来还在接收。
+      // 生成结束后蓝字归零，避免看起来还在接收；最终耗时只在开发者模式下补进状态句。
       setSpeedIdle();
+      if (state.developerMode && elapsed) {
+        $('#connectionStatus').textContent += ` · ${elapsed.toFixed(1)}s · ${fmtTok(chars)} 字符`;
+      }
       flushAssistantRender();
-      const rate = stream.chars ? (stream.chars / 2.4 / elapsed).toFixed(1) : '0.0';
-      dlFinish('接收完成', state.developerMode
-        ? `共 ${fmtTok(chars)} 字符 · ~${fmtTok(estimateTokenCount(activeAssistantText))} tok · ${rate} tok/s · ${elapsed ? elapsed.toFixed(1) + 's' : '已保存'}`
-        : `${elapsed ? elapsed.toFixed(1) + 's' : ''}`, 'done');
 
       // 工具真的跑过：气泡留着，说明为什么没有文字；第二次仍然空：说明原因而不是留灰框。
       if (empty) {
@@ -234,10 +239,9 @@ function handleMessage(event) {
       if (payload.requestId && requestId && payload.requestId !== requestId) break;
       requestId = '';
       stopStreamClock();
-      $('#speedStatus').textContent = '0.0 tok/s';
+      setSendBusy(false);
       $('#connectionStatus').textContent = '已停止生成';
       flushAssistantRender();
-      dlFinish('已取消', '已停止接收', 'cancelled');
       if (activeAssistantRow) {
         const clean = assistantVisibleText();
         activeAssistantRow.dataset.raw = clean;
@@ -258,6 +262,7 @@ function handleMessage(event) {
       if (payload.requestId && requestId && payload.requestId !== requestId) break;
       requestId = '';
       stopStreamClock();
+      setSendBusy(false);
       setSpeedIdle();
       if (activeAssistantBody) {
         const failure = payload.message || '请求失败';
@@ -281,7 +286,6 @@ function handleMessage(event) {
           appendFixAction(row, payload.message || '');
         }
       }
-      dlFinish('接收失败', (payload.message || '请求失败').slice(0, 42), 'bad');
       $('#connectionStatus').textContent = '请求失败';
       showToast(payload.message || '请求失败');
       break;

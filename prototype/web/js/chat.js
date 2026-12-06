@@ -119,7 +119,7 @@ function setPage(page, announce = false) {
 function flushQueuedSend() {
   if (!queuedSendText) return;
   const text = queuedSendText;
-  queuedSendText = '';
+  clearQueueBar();
   const input = $('#heroInput');
   if (!input) return;
   input.value = text;
@@ -254,11 +254,16 @@ function renderTrail() {
   const cards = visible.map((turn, index) => traceTurnHtml(turn, turns.indexOf(turn) + 1, false)).filter(Boolean);
 
   if (!cards.length && !trail.length) {
+    // 有轮次却一行都没有，只有一种可能：当前的「工作步骤展示」把步骤全过滤掉了。
+    // 这时说「还没有轨迹」是在撒谎，用户会以为文件丢了。
+    const muted = total > 0 && !filter;
     list.innerHTML = `<div class="trail-empty">
-      <b>${filter ? '没有匹配的步骤' : '还没有轨迹'}</b>
+      <b>${filter ? '没有匹配的步骤' : muted ? '步骤被当前的展示设置隐藏了' : '还没有轨迹'}</b>
       <span>${filter
         ? `过滤「${esc(filter)}」没有命中任何步骤。清空搜索框可以看全部。`
-        : '发一条消息之后，这里会按轮次列出：系统提示词、你的问题、检索到的片段、每一次工具调用与它的输出。Agent 与搜索模式的内容更完整；普通对话只有系统提示与一问一答。'}</span>
+        : muted
+          ? `这一份轨迹有 ${total} 轮，但「通用设置 → 工作步骤展示」现在是「隐藏」，所以一行都没画。把它改成「详细」或「简洁」就能看到系统提示、工具调用与输出。`
+          : '发一条消息之后，这里会按轮次列出：系统提示词、你的问题、检索到的片段、每一次工具调用与它的输出。Agent 与搜索模式的内容更完整；普通对话只有系统提示与一问一答。'}</span>
     </div>`;
     return;
   }
@@ -297,9 +302,13 @@ function appendMessageActions(row, rawText) {
   again.addEventListener('click', () => regenerateAnswer(row));
   const meta = document.createElement('span');
   meta.className = 'act-meta';
+  // 平时只说「哪个模式、哪个模型、花了多久」；开发者模式下才补上接口、地址与注入量。
   meta.textContent = [row.dataset.mode ? MODE_LABELS[row.dataset.mode] : '',
     lastCallMeta.model,
-    lastCallMeta.durationMs ? `${(lastCallMeta.durationMs / 1000).toFixed(1)}s` : '']
+    state.developerMode ? lastCallMeta.api : '',
+    state.developerMode ? lastCallMeta.host : '',
+    lastCallMeta.durationMs ? `${(lastCallMeta.durationMs / 1000).toFixed(1)}s` : '',
+    state.developerMode && lastCallMeta.injected ? `指令 ${fmtTok(lastCallMeta.injected)} 字符` : '']
     .filter(Boolean).join(' · ');
   bar.append(copy, again, meta);
   row.append(bar);

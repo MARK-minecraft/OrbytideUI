@@ -1,22 +1,17 @@
-/* ---------- 右下角接收状态 ---------- */
-.dl{position:fixed;z-index:70;right:16px;bottom:44px;width:min(304px,calc(100vw - 32px));padding:10px 12px;border:1px solid var(--line);border-radius:12px;background:var(--surface);box-shadow:0 18px 46px #00000066;font-size:12px;color:var(--fg2)}
-.dl[hidden]{display:none}
-.dl-head{display:flex;align-items:center;gap:7px;color:var(--fg)}
-.dl-head b{font-size:12.5px;font-weight:600}
-.dl-ico{display:grid;place-items:center;width:18px;height:18px;flex:none;border-radius:50%;background:color-mix(in srgb,var(--accent) 24%,transparent);color:var(--accent);font-size:11px}
-.dl.done .dl-ico{background:#81c99526;color:#81c995}
-.dl.bad .dl-ico{background:#f28b8226;color:#f28b82}
-.dl-x{margin-left:auto;padding:1px 5px;border-radius:5px;color:var(--fg3);font-size:14px;line-height:1.2}
-.dl-x:hover{background:var(--hover);color:var(--fg)}
-.dl-x[hidden]{display:none}
-.dl-bar{margin:9px 0 7px;height:4px;border-radius:2px;background:var(--line);overflow:hidden}
-.dl-bar i{display:block;height:100%;width:0;border-radius:2px;background:linear-gradient(90deg,var(--g1),var(--g2))}
-.dl.running .dl-bar i{width:36%;animation:dlslide 1.15s ease-in-out infinite}
-@keyframes dlslide{0%{transform:translateX(-100%)}100%{transform:translateX(320%)}}
-.dl-meta{color:var(--fg3);font:10.5px/1.6 var(--mono);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.dl-actions{display:flex;gap:6px;justify-content:flex-end;margin-top:8px}
-.dl-actions[hidden]{display:none}
-body.has-dl .toast{bottom:184px}
+/* ---------- 排队发送（输入框上方一行） ---------- */
+/* 生成中又发了一条：它必须看得见、改得动、撤得掉。以前只有一次 2.8 秒的 toast，
+   消息去了哪里没人知道；右下角那张浮动接收卡又挡住正文——两者都撤掉，换成这一行。 */
+.queuebar{display:flex;align-items:center;gap:9px;margin:0 2px 8px;padding:7px 10px;border:1px solid var(--line);border-radius:12px;background:color-mix(in srgb,var(--surface) 70%,var(--hover));font-size:12px;color:var(--fg2)}
+.queuebar[hidden]{display:none}
+.qb-tag{flex:none;padding:1px 7px;border-radius:999px;background:color-mix(in srgb,var(--accent) 16%,transparent);color:var(--accent);font:10px var(--mono)}
+.qb-text{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--fg)}
+.qb-acts{flex:none;display:flex;gap:4px}
+.qb-btn{padding:2px 8px;border-radius:7px;color:var(--fg2);font-size:11px}
+.qb-btn:hover{background:var(--hover);color:var(--fg)}
+.qb-x:hover{color:#f28b82;background:#f28b8214}
+.send.stop{background:color-mix(in srgb,var(--fg) 82%,transparent);color:var(--surface)}
+.status .dev-status{color:var(--fg3);max-width:34ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.status .dev-status:empty{display:none}
 
 /* ---------- 模型菜单筛选与斜杠命令 ---------- */
 .model-menu{display:flex;flex-direction:column}

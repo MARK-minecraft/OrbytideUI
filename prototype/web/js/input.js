@@ -9,12 +9,12 @@ function submit(textarea) {
   if (requestId) {
     // 生成中再按发送有两种合理的期待：排队等它说完，或者打断它立刻说。
     // 这是「通用设置 · 繁忙时的发送行为」，两种都不会把这条输入吞掉。
+    // 排队的这条要看得见（输入框上方一行），能改、能立刻发、能撤。
     queuedSendText = text;
+    renderQueueBar();
     if (state.prefs.busySend === 'interrupt') {
       post('chat.cancel', { requestId });
       showToast('正在停止上一条，停止后自动发送');
-    } else {
-      showToast('上一条还在生成，这条会在它结束后自动发出');
     }
     return;
   }
@@ -33,6 +33,14 @@ function submit(textarea) {
   if (searchRequested) setSearch(false, false);
 }
 $('#heroComposer').addEventListener('submit', event => { event.preventDefault(); submit($('#heroInput')); });
+// 生成中那颗按钮是「停止」：先把表单提交拦下来，再去取消，否则会被当成又发了一条。
+$('#heroComposer').addEventListener('click', event => {
+  const button = event.target.closest('.send');
+  if (!button || !requestId) return;
+  event.preventDefault();
+  post('chat.cancel', { requestId });
+  showToast('正在停止生成…');
+});
 $('#heroInput').addEventListener('keydown', event => {
   const menu = $('#slashMenu');
   if (!menu.hidden && slashItems.length) {
@@ -193,7 +201,9 @@ document.addEventListener('keydown', event => {
     $('#modelMenu').hidden = true;
     $('#usagePop').hidden = true;
     hideSlash();
-    if (!$('#settingsScrim').hidden) closeSettings();
+    if (!$('#settingsScrim').hidden) { closeSettings(); return; }
+    // 生成中按 Esc 就是停止：停止键藏在弹层后面会让人以为程序卡住了。
+    if (requestId) { post('chat.cancel', { requestId }); showToast('正在停止生成…'); }
   }
 });
 /* 恢复上次使用的模式；默认普通对话，绝不默认注入前置词。 */

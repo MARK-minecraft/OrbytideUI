@@ -163,7 +163,7 @@ function runSlashCommand(id, argument) {
     if (requestId) { showToast('请先等当前回答结束，或按 Esc 取消'); return; }
     if (compactRequestId) { showToast('已经在压缩上下文了'); return; }
     compactRequestId = `cmp-${Date.now()}`;
-    startCompactPill();
+    setCompactProgress('正在压缩上下文', '正在生成摘要…');
     post('chat.compact', { requestId: compactRequestId });
     return;
   }

@@ -39,7 +39,11 @@ internal sealed class TrajectoryTurn
     public string Model { get; set; } = string.Empty;
     public string Connection { get; set; } = string.Empty;
     public string User { get; set; } = string.Empty;
-    public List<TrajectoryStep> Steps { get; } = new();
+    /// <summary>
+    /// 必须有 setter：System.Text.Json 默认不会往只读集合里填元素，读回 trace.json 时
+    /// Steps 会静默变成空列表——统计有轮次、正文却"还没有轨迹"，是这条链路上最难查的错。
+    /// </summary>
+    public List<TrajectoryStep> Steps { get; set; } = new();
     public long DurationMs { get; set; }
     public int Rounds { get; set; }
     public int ToolCalls { get; set; }
@@ -52,6 +56,8 @@ internal sealed class TrajectoryTurn
     [JsonIgnore]
     public DateTime StartedAt { get; set; } = DateTime.Now;
 
+    /// <summary>A derived flag: it belongs in code, not in trace.json.</summary>
+    [JsonIgnore]
     public bool IsEmpty => Steps.Count == 0;
 }
 

@@ -852,3 +852,62 @@ CloseMainWindow → 进程退出             0.2 s（修复前 ≥6 s）
 - **真实渲染没有复看**：本会话里 WebView2 的调试目标 `url` 为空、`Runtime.evaluate` 一律超时（页面主线程不处理消息），所以截图与页面内证据都拿不到；上面的界面结论来自 jsdom 断言与代码路径，真实长相需要你打开 exe 确认。
 - **没有做源码级 fork**：481 MB Electron 工程整体并入会改写 15 阶段的原生 UI 设计系统，需要单独决策。本轮只native重写了「通用设置」与「轨迹」两个面。
 - 语言（仅中文）、更新渠道（本构建无自动更新）没有做成可选项：没有第二种语言、没有更新器，做成下拉框就是假开关。
+
+## 2026-12-06 18:20 反馈四连：浮动卡、轨迹空白、排队可见、开发者模式没生效
+
+### 一、右下角「正在接收回答」浮动卡（删除）
+
+`index.html` 去掉 `#dlPill` 整块，`status.css` 删掉整组 `.dl*` 规则，`chat-messages.js` 删掉 `dlStart/dlTick/dlFinish/dlHide/startCompactPill` 与两个监听。
+
+取消能力没有跟着消失：生成中发送键变成方形停止键（`setSendBusy`），点击只发 `chat.cancel`（先 `preventDefault` 拦下表单提交，否则会被当成"又发一条"排队）；`Esc` 同义。`bridge.js` / `bridge-work.js` / `models.js` 里原来的调用点改成状态栏一句话，数字只在开发者模式下出现。
+
+### 二、轨迹页有统计、正文却"还没有轨迹"——是真丢数据
+
+根因不在页面：`TrajectoryTurn.Steps` 是**只读集合**，System.Text.Json 序列化写得出来、反序列化填不回去。而 `TrajectoryStore.Record` 是"读旧文件 → 追加 → 整份写回"，所以第二轮落盘时把第一轮的 `Steps` 写成了 `[]`。
+
+真实证据（用户机器上的 `publish/stage08/app-data/sessions/2026-12-06 17-57-31-新对话/trace.json`）：4 轮里前 3 轮 `steps=0`，只有最后 17:59 的 Agent 轮保留 5 个步骤。统计条里的"4 轮 / 5 次调用 / 10k tok"来自有 setter 的计数字段，所以看起来一切正常。
+
+修复：`Steps` 加 setter，派生标志 `IsEmpty` 加 `[JsonIgnore]`。`TrajectoryProbe` 补往返断言（`steps survive the round trip` / `the round trip keeps step kinds and text`），24 → 26 项——只断言轮次数正是这条链路上漏掉的东西。
+
+已经丢掉的旧轮次步骤找不回来（文件里就是空的）；最后一轮会正常显示。
+
+顺带：如果"工作步骤展示"被设成「隐藏」把步骤全过滤掉，页面现在说"步骤被当前的展示设置隐藏了"，不再谎称"还没有轨迹"。
+
+### 三、排队发送的信息只有两秒 toast
+
+输入框上方新增一行 `#queueBar`：`排队中` + 那条文字（超长省略、hover 看全文）+ 三个动作。
+
+- **立即发送**：先 `chat.cancel`，等 `chat.cancelled` 回来由 `flushQueuedSend` 补发（不并发两条流）。
+- **编辑**：把人放回输入框，队列清空。
+- **取消**：直接丢弃并说明"不会再发出"。
+
+`WebProbe [17]` 新增 6 项：行可见、编辑回填、取消生效、立即发送只 cancel 不 send、停止键出现/回退。
+
+### 四、开发者模式确实没落实
+
+两处硬伤：
+
+1. `renderSettings()` 只重建模型页，从不重建通用设置页。宿主已经保存并回了 `settings.state`，按钮还写着"当前：关闭"——截图里 toast 是"已开启"，面板是"关闭"，就是这个。改为按 `settingsPage` 重建当前分页。
+2. 开关只控制了两个 span。代理块、数据位置、运行诊断、性能与用量、会话下方的账单摘要（`#summary`）、状态栏数字，全部散在别处、永远可见。
+
+现在开发者模式是唯一闸门，关着时：`性能与用量` 行不渲染、`高级/实验性` 与 `数据位置` 换成一句说明、`运行诊断` 不渲染、`#summary` 隐藏、`body[data-perf]` 强制 `hide`；打开后全部回来。`WebProbe [18]` 新增 13 项覆盖两个方向。
+
+### 五、基线
+
+```
+dotnet build -c Debug / Release        0 警告 0 错误
+tools/IpcGen                           80 events / 99 commands
+tools/WebProbe                         321 项（[17]+6、[18]+13）
+tools/TrajectoryProbe                  26 项
+tools/run-tests.ps1                    985 checks passed in 83.2s
+```
+
+### 六、发布与一个必须知道的前提
+
+旧实例（PID 41320，你正在用的那个窗口）锁着 `publish/stage08/OrbytideUI.dll`，并且它持有 `Local\OrbytideUI.Instance` 互斥——此刻双击任何新 exe 都只会把旧窗口叫到前台，不会启动新版本。
+
+所以本次发布到 **`prototype/publish/stage09`**（stage08 的完整副本 + app-data 一起带过去 + 删掉陈旧的 `instance.pid`）。**先关掉旧窗口**，再从 stage09 启动。
+
+### 七、未验证
+
+真实渲染仍未复看：本会话 WebView2 调试目标不可用。需要你打开 exe 看四处：轨迹页（现在应该列出最后一轮的系统/用户/上下文/助手/工具）、输入框上方的排队行、生成中的方形停止键、通用设置里开发者模式开/关的显隐差。

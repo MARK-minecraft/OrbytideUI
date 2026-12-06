@@ -1,5 +1,6 @@
 'use strict';
 /* ---------- 设置面板 ---------- */
+let settingsPage = 'models';   // 当前打开的设置分页：状态回来时要按页重建，而不是只重建模型页
 function openSettings(page = 'models') {
   if (page === 'proxy' && state.proxyAvailable === false) {
     showToast('本构建未附带代理组件');
@@ -14,6 +15,7 @@ function openSettings(page = 'models') {
 }
 function closeSettings() { $('#settingsScrim').hidden = true; editingId = null; draft = null; }
 function switchPage(page) {
+  settingsPage = page;
   if (page === 'proxy' && state.proxyAvailable === false) {
     showToast('本构建未附带代理组件');
     return;
@@ -195,8 +197,8 @@ function renderGeneral() {
     <div class="sect-title"><b>输入与显示</b></div>
     ${prefRow('busySend', '繁忙时的发送行为', '上一轮还在生成时按 Enter：排队等它说完，或打断它立刻说。两种都不会丢掉你输入的内容。',
       [['queue', '排队发送'], ['interrupt', '打断并发送']])}
-    ${prefRow('perfDetail', '性能与用量', '状态栏显示多少数字：详细含速率与 token，简洁只留状态，隐藏则全部收起。',
-      [['detailed', '详细'], ['simple', '简洁'], ['hide', '隐藏']])}
+    ${state.developerMode ? prefRow('perfDetail', '性能与用量', '状态栏显示多少数字：详细含速率与 token，简洁只留状态，隐藏则全部收起。关闭开发者模式时一律不显示。',
+      [['detailed', '详细'], ['simple', '简洁'], ['hide', '隐藏']]) : ''}
     <div class="sect-title"><b>版本</b></div>
     <div class="field">
       <div class="hintline" style="line-height:1.75">当前版本：${esc(state.version || '本地构建')}<br>
@@ -221,27 +223,28 @@ function renderGeneral() {
     <div class="field" id="resourceBox"><div class="hintline">正在读取…</div></div>
     <div class="sect-title"><b>开发者模式</b></div>
     <div class="field">
-      <div class="hintline" style="line-height:1.75">显示速率、token 计数、模型地址、检索相关度与前置词正文。默认关闭——这些是验收证据，不是界面。</div>
+      <div class="hintline" style="line-height:1.75">显示速率、token 计数、模型地址、检索相关度与前置词正文。默认关闭——这些是验收证据，不是界面。开启后，代理设置、数据位置与运行诊断才会出现在下面。</div>
       <div style="margin-top:10px;display:flex;gap:8px;align-items:center">
         <button class="btn" data-action="developer" data-enabled="${state.developerMode ? '0' : '1'}">${state.developerMode ? '关闭开发者模式' : '开启开发者模式'}</button>
         <span class="hintline">当前：${state.developerMode ? '开启' : '关闭'}</span>
       </div>
     </div>
-    <div class="sect-title"><b>高级 / 实验性</b></div>
+    ${state.developerMode ? `<div class="sect-title"><b>高级 / 实验性</b></div>
     <div class="field">
-      <div class="hintline" style="line-height:1.75">代理内核（sing-box）属于实验性功能：它接管系统网络，涉及第三方内核与地区网络环境，出问题时本程序无法修复。日常请直接用系统代理或 <code>HTTP_PROXY</code>，本程序会自动跟随。<br>代理页默认不显示，开启开发者模式后才会出现在设置导航里。</div>
+      <div class="hintline" style="line-height:1.75">代理内核（sing-box）属于实验性功能：它接管系统网络，涉及第三方内核与地区网络环境，出问题时本程序无法修复。日常请直接用系统代理或 <code>HTTP_PROXY</code>，本程序会自动跟随。<br>代理页只在开发者模式下出现在设置导航里。</div>
       <div style="margin-top:10px"><button class="btn" data-action="openProxy">打开实验性代理设置</button></div>
     </div>
     <div class="sect-title"><b>数据位置</b></div>
-    <div class="field"><div class="hintline">根目录：${esc(state.dataRoot || '%LocalAppData%\\OrbytideUI')}<br>会话目录：sessions\\<时间>\\ —— 内含 chat.json（对话记录）与 workspace\\（该对话的 Agent 工作区）<br>知识库：knowledge<br>加密历史库：history（SQLite + AES-GCM）<br>设置与密钥：chat-settings.json（AES-GCM + DPAPI）<br>崩溃日志：crash<br>迁移时整个根目录拷走即可</div></div>
+    <div class="field"><div class="hintline">根目录：${esc(state.dataRoot || '%LocalAppData%\\OrbytideUI')}<br>会话目录：sessions\\<时间>\\ —— 内含 chat.json（对话记录）、trace.json（轨迹）与 workspace\\（该对话的 Agent 工作区）<br>知识库：knowledge<br>加密历史库：history（SQLite + AES-GCM）<br>设置与密钥：chat-settings.json（AES-GCM + DPAPI）<br>崩溃日志：crash<br>迁移时整个根目录拷走即可</div></div>` : `<div class="sect-title"><b>高级 / 实验性</b></div>
+    <div class="field"><div class="hintline">代理内核、数据目录与运行诊断属于验收证据，只在开发者模式下显示。开启上面的开发者模式即可看到。</div></div>`}
     <div class="sect-title"><b>开源许可</b></div>
     <div class="field"><div class="hintline" style="line-height:1.8">
       本程序以 <b>AGPL-3.0</b> 发布。随包运行的外部组件各自保留原有许可：.NET 运行时与 WPF（MIT）、WebView2 SDK（Microsoft）、Node.js 22（MIT）、sing-box（GPL-3.0）、AnythingLLM（MIT）、SQLite 与 PdfPig（Apache-2.0 / 公有领域）。<br>
       界面参考了 <b>DeepSeek Harness</b>（MIT，Copyright (c) 2026 DeepSeek）的设置分组与轨迹页结构；其源码未被复制，许可全文在 <code>licenses\deepseek-harness-LICENSE.txt</code>。<br>
       全部文本在安装目录的 <code>licenses\\</code> 下，逐条版本对应见 <code>licenses\\README.md</code>。
     </div><div style="margin-top:10px"><button class="btn" data-action="licenses">打开许可目录</button></div></div>
-    <div class="sect-title"><b>运行诊断</b></div>
-    <div class="field" id="diagBox"></div>`;
+    ${state.developerMode ? `<div class="sect-title"><b>运行诊断</b></div>
+    <div class="field" id="diagBox"></div>` : ''}`;
   renderDiagnostics();
   renderResources();
   renderEmbedding();
@@ -422,6 +425,9 @@ function renderSettings() {
   renderCatalogFoot();
   renderTopModel();
   renderModelMenu();
+  // 通用设置里也有会变的状态（开发者模式开关、版本、嵌入模型）。以前这里只重建模型页，
+  // 于是点了「开启开发者模式」后宿主已经回状态了，按钮还写着「当前：关闭」。
+  if (settingsPage === 'general') renderGeneral();
 }
 
 /* ---------- 设置面板事件 ---------- */

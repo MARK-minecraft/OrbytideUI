@@ -78,26 +78,27 @@ function handleWorkEvent(type, payload) {
       break;
     case 'compact.started':
       compactRequestId = payload.requestId || compactRequestId;
-      startCompactPill();
-      $('#dlMeta').textContent = `${payload.messages || 0} 条消息 · 约 ${fmtTok(payload.beforeTokens)} tok`;
+      setCompactProgress('正在压缩上下文', `${payload.messages || 0} 条消息 · 约 ${fmtTok(payload.beforeTokens)} tok`);
       break;
     case 'compact.done': {
       compactRequestId = '';
       if (payload.totals) { totals = payload.totals; updateSummary(); }
       const base = `压缩前约 ${fmtTok(payload.beforeTokens)} tok → 摘要约 ${fmtTok(payload.afterTokens)} tok · 消耗 ${fmtTok(payload.inputTokens)} in / ${fmtTok(payload.outputTokens)} out · ${fmtCost(payload.costUsd, payload.priced !== false, !!payload.local)}`;
-      dlFinish('压缩完成', base, 'done');
       $('#messages').replaceChildren();
       appendCompactMessage(payload.summary, base);
       showChat();
       $('#connectionStatus').textContent = '上下文已压缩';
-      $('#tokenStatus').textContent = `Token ${fmtTok(totals.inputTokens)} in / ${fmtTok(totals.outputTokens)} out`;
+      if (evidenceOn()) {
+        $('#tokenStatus').textContent = `Token ${fmtTok(totals.inputTokens)} in / ${fmtTok(totals.outputTokens)} out`;
+        $('#devStatus').textContent = base;
+      }
       renderContextChip();
       showToast(`已压缩：移除 ${payload.removed} 条消息，保留摘要`);
       break;
     }
     case 'compact.error':
       compactRequestId = '';
-      dlFinish('压缩失败', (payload.message || '压缩失败').slice(0, 42), 'bad');
+      $('#connectionStatus').textContent = '压缩失败';
       showToast(payload.message || '压缩失败');
       break;
     case 'attachment.added': {

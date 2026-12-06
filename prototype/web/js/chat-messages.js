@@ -74,15 +74,16 @@ function showEmpty() {
   // 新对话不继承上一条的请求号。留着它，下一次「发送」只会被当成一次取消——
   // 那是「按钮彻底没反应」的另一种死法。
   requestId = '';
-  queuedSendText = '';
+  clearQueueBar();
+  setSendBusy(false);
   setPage('chat');
   trailReset();
   if (typeof renderStartGuide === 'function') renderStartGuide();
   totals = { inputTokens: 0, outputTokens: 0, cachedTokens: 0, costUsd: 0, requests: 0 };
   stopStreamClock();
-  dlHide();
   setSpeedIdle();
   $('#tokenStatus').textContent = '';
+  $('#devStatus').textContent = '';
   renderContextChip();
 }
 function appendMessage(role, text = '', attachments = []) {
@@ -231,6 +232,9 @@ function estimateTokens() {
 }
 function updateSummary() {
   const summary = $('#summary');
+  // 这一段是账单与链路证据（token、费用、模型、接口、地址）。开发者模式关掉时就该消失：
+  // 否则「开了开发者模式」和「没开」看到的信息一模一样，开关等于没做。
+  if (!evidenceOn()) { summary.hidden = true; return; }
   if (app.dataset.state !== 'chat' || (!totals.inputTokens && !totals.outputTokens)) { summary.hidden = true; return; }
   const provider = currentProvider();
   const cachedPct = totals.inputTokens > 0 ? Math.round(totals.cachedTokens / totals.inputTokens * 100) : 0;
@@ -310,10 +314,11 @@ $('#contextChip').addEventListener('click', event => { event.stopPropagation(); 
 document.addEventListener('click', event => { if (!event.target.closest('#usagePop') && !event.target.closest('#contextChip')) $('#usagePop').hidden = true; });
 
 /* ---------- 流式速率与接收状态 ---------- */
-/* 右下角只放「用户此刻能据此改变行为」的信息。
-   首字未出时，用户真正焦虑的是「是不是卡死了」，所以给一个确定的等待时长；
-   出字之后才换成速率。静止时留空——常驻的 0.0 tok/s 只会被读成「坏了」。 */
+/* 这些数字是验收证据，不是界面：只在开发者模式下出现。
+   首字未出时给一个确定的等待时长；出字之后才换成速率；静止时留空——
+   常驻的 0.0 tok/s 只会被读成「坏了」。 */
 let idleStatusTimer = null;
+function evidenceOn() { return state.developerMode === true; }
 function setSpeedIdle() {
   const el = $('#speedStatus');
   if (!el) return;
@@ -325,6 +330,8 @@ function startStreamClock() {
   stopStreamClock();
   clearTimeout(idleStatusTimer);
   const el = $('#speedStatus');
+  if (!el) return;
+  if (!evidenceOn()) { el.textContent = ''; return; }   // 开发者模式关：状态栏只留一句人话
   el.classList.add('live');
   el.textContent = '思考中…';
   stream.timer = setInterval(() => {
@@ -355,63 +362,70 @@ function stopStreamClock() {
   idleStatusTimer = window.setTimeout(setSpeedIdle, 3000);
 }
 
-let dlTimer = null;
-function dlTick() {
-  if (!stream.startedAt) return;
-  const seconds = Math.max(0.1, (performance.now() - stream.startedAt) / 1000);
-  const chars = activeAssistantText.length + activeThinkText.length;
-  const rate = chars / 2.4 / seconds;
-  $('#dlMeta').textContent = `已接收 ${fmtTok(chars)} 字符 · ${fmtTok(chars / 2.4)} tok · ${rate.toFixed(1)} tok/s · ${seconds.toFixed(1)}s`;
+/* ---------- 生成中：发送键变成停止键 ---------- */
+/* 以前「停止」藏在右下角的接收浮动卡里，卡没了就得让它落在一个人会去找的地方：
+   输入框右侧那颗按钮。生成中它不再是发送，而是停止。 */
+const SEND_ICON = '<svg viewBox="0 0 16 16"><path d="M8 12.5v-9M4.2 7.3 8 3.5l3.8 3.8"/></svg>';
+const STOP_ICON = '<svg viewBox="0 0 16 16"><rect x="5" y="5" width="6" height="6" rx="1.2" fill="currentColor" stroke="none"/></svg>';
+function setSendBusy(busy) {
+  const button = $('#heroComposer')?.querySelector('.send');
+  if (!button) return;
+  button.classList.toggle('stop', !!busy);
+  button.innerHTML = busy ? STOP_ICON : SEND_ICON;
+  button.setAttribute('aria-label', busy ? '停止生成' : '发送');
+  button.title = busy ? '停止生成（Esc）' : '发送';
 }
-function dlStart() {
-  const pill = $('#dlPill');
-  pill.className = 'dl running';
-  pill.hidden = false;
-  document.body.classList.add('has-dl');
-  $('#dlIco').textContent = '↓';
-  $('#dlTitle').textContent = '正在接收回答';
-  $('#dlMeta').textContent = '等待模型响应…';
-  $('#dlBar').style.width = '';
-  $('#dlX').hidden = true;
-  $('#dlActions').hidden = false;
-  $('#dlCancel').disabled = false;
-  $('#dlCancel').textContent = '取消';
-  if (dlTimer) clearInterval(dlTimer);
-  dlTimer = window.setInterval(dlTick, 500);
-  dlTick();
+
+/* ---------- 排队发送 ---------- */
+/* 生成中又按了一次发送：这条不吞、也不打断，放在输入框上方一行里等。
+   用户要能看见它、改它、立刻发它、或者撤掉它——看不见的队列等于丢消息。 */
+let queuedSendAt = 0;
+function renderQueueBar() {
+  const bar = $('#queueBar');
+  if (!bar) return;
+  const text = (queuedSendText || '').trim();
+  bar.hidden = !text;
+  if (!text) { queuedSendAt = 0; return; }
+  if (!queuedSendAt) queuedSendAt = Date.now();
+  const label = $('#queueText');
+  if (label) {
+    label.textContent = text.length > 120 ? `${text.slice(0, 120)}…` : text;
+    label.dataset.full = text;
+    label.title = text;
+  }
 }
-function dlFinish(title, meta, stateName) {
-  if (dlTimer) { clearInterval(dlTimer); dlTimer = null; }
-  const pill = $('#dlPill');
-  if (pill.hidden) return;
-  pill.className = 'dl ' + (stateName || 'done');
-  $('#dlIco').textContent = stateName === 'bad' ? '!' : stateName === 'cancelled' ? '×' : '✓';
-  $('#dlTitle').textContent = title;
-  $('#dlMeta').textContent = meta;
-  $('#dlBar').style.width = '100%';
-  $('#dlActions').hidden = true;
-  $('#dlX').hidden = false;
+function clearQueueBar() {
+  queuedSendText = '';
+  queuedSendAt = 0;
+  renderQueueBar();
 }
-function dlHide() {
-  if (dlTimer) { clearInterval(dlTimer); dlTimer = null; }
-  $('#dlPill').hidden = true;
-  document.body.classList.remove('has-dl');
+function setCompactProgress(title, meta) {
+  // 压缩上下文这类后台任务没有气泡可挂：只借状态栏说一句，不弹卡。
+  $('#connectionStatus').textContent = meta ? `${title} · ${meta}` : title;
+  if (evidenceOn()) {
+    const el = $('#speedStatus');
+    if (el) el.classList.add('live');
+  }
 }
-function startCompactPill() {
-  dlStart();
-  if (dlTimer) { clearInterval(dlTimer); dlTimer = null; }
-  const pill = $('#dlPill');
-  pill.className = 'dl running';
-  $('#dlIco').textContent = '⤓';
-  $('#dlTitle').textContent = '正在压缩上下文';
-  $('#dlMeta').textContent = '等待模型生成摘要…';
-  $('#dlCancel').disabled = false;
-  $('#dlCancel').textContent = '取消';
-}
-$('#dlCancel').addEventListener('click', () => {
-  $('#dlCancel').disabled = true;
-  $('#dlCancel').textContent = '正在取消…';
-  $('#dlTitle').textContent = '正在取消';
-  post('chat.cancel', { requestId });
+$('#queueNow')?.addEventListener('click', () => {
+  if (!queuedSendText) return;
+  if (requestId) {
+    // 先停旧的，等 chat.cancelled 回来再自动补发（flushQueuedSend 已经接好）。
+    post('chat.cancel', { requestId });
+    showToast('正在停止当前回答，随后立即发送这一条');
+  }
 });
-$('#dlX').addEventListener('click', dlHide);
+$('#queueEdit')?.addEventListener('click', () => {
+  const text = queuedSendText;
+  clearQueueBar();
+  const input = $('#heroInput');
+  if (!input || !text) return;
+  input.value = text;
+  input.focus();
+  input.setSelectionRange(text.length, text.length);
+});
+$('#queueDrop')?.addEventListener('click', () => {
+  if (!queuedSendText) return;
+  clearQueueBar();
+  showToast('已取消排队，这条不会再发出');
+});

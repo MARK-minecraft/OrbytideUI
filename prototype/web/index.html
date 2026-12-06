@@ -52,7 +52,7 @@
             <button class="btn tiny" id="startGuideSkip">我自己来</button>
           </div>
         </div>
-        <form class="composer" id="heroComposer"><div class="modebar"><div class="seg" id="modeSeg" role="tablist" aria-label="对话模式"><button type="button" data-mode="chat" class="on" title="普通对话">对话</button><button type="button" data-mode="agent" title="Agent 模式">Agent</button></div><span class="modehint" id="modeHint"></span></div><div class="attach-strip" id="attachStrip" hidden></div><textarea id="heroInput" rows="1" placeholder="描述你的想法，或拖入 / 粘贴图片与文件…"></textarea><div class="composer-bar"><button class="chip" type="button" id="attachBtn" title="添加图片或文件">＋ 附件</button><input type="file" id="attachFile" multiple hidden><button class="chip" type="button" id="searchBtn" title="本次提问先搜索工作区，再回答（任何模式都能用）">⌕ 搜索</button><button class="chip" type="button" id="ragBtn" title="让回答基于知识库；默认关闭，不会把普通聊天偷偷发给知识库">知识库：关</button><select class="chip" id="ragWorkspace" hidden title="选择知识空间"></select><button class="chip" type="button" id="contextChip" title="查看上下文占用">上下文</button><button class="send" type="submit" aria-label="发送"><svg viewBox="0 0 16 16"><path d="M8 12.5v-9M4.2 7.3 8 3.5l3.8 3.8"/></svg></button></div></form>
+        <form class="composer" id="heroComposer"><div class="queuebar" id="queueBar" hidden><span class="qb-tag">排队中</span><span class="qb-text" id="queueText"></span><span class="qb-acts"><button class="qb-btn" type="button" id="queueNow" title="停止当前回答，立即发送这一条">立即发送</button><button class="qb-btn" type="button" id="queueEdit" title="把这一条放回输入框再改">编辑</button><button class="qb-btn qb-x" type="button" id="queueDrop" title="取消这一条，不再发送">取消</button></span></div><div class="modebar"><div class="seg" id="modeSeg" role="tablist" aria-label="对话模式"><button type="button" data-mode="chat" class="on" title="普通对话">对话</button><button type="button" data-mode="agent" title="Agent 模式">Agent</button></div><span class="modehint" id="modeHint"></span></div><div class="attach-strip" id="attachStrip" hidden></div><textarea id="heroInput" rows="1" placeholder="描述你的想法，或拖入 / 粘贴图片与文件…"></textarea><div class="composer-bar"><button class="chip" type="button" id="attachBtn" title="添加图片或文件">＋ 附件</button><input type="file" id="attachFile" multiple hidden><button class="chip" type="button" id="searchBtn" title="本次提问先搜索工作区，再回答（任何模式都能用）">⌕ 搜索</button><button class="chip" type="button" id="ragBtn" title="让回答基于知识库；默认关闭，不会把普通聊天偷偷发给知识库">知识库：关</button><select class="chip" id="ragWorkspace" hidden title="选择知识空间"></select><button class="chip" type="button" id="contextChip" title="查看上下文占用">上下文</button><button class="send" type="submit" aria-label="发送"><svg viewBox="0 0 16 16"><path d="M8 12.5v-9M4.2 7.3 8 3.5l3.8 3.8"/></svg></button></div></form>
         <div class="hint">Enter 发送 · Shift+Enter 换行 · 拖入或粘贴图片/文件 · /model 获取模型 · /compact 压缩上下文 · Ctrl+B 折叠导航</div>
       </section>
       <section class="thread" id="thread" hidden><div id="messages"></div><div class="summary" id="summary" hidden></div></section>
@@ -67,15 +67,8 @@
       </section>
       <div class="dock" id="dock" hidden><div id="dockSlot"></div><div class="meta">回答由所选模型生成，请核对重要内容。</div></div>
     </section>
-    <footer class="status"><span id="connectionStatus">等待 WebView 桥接</span><div class="right"><span id="ideStatus" class="ide-status"></span><span id="speedStatus" class="speed"></span><span id="tokenStatus"></span><span id="saveStatus"></span></div></footer>
+    <footer class="status"><span id="connectionStatus">等待 WebView 桥接</span><div class="right"><span id="devStatus" class="dev-status"></span><span id="ideStatus" class="ide-status"></span><span id="speedStatus" class="speed"></span><span id="tokenStatus"></span><span id="saveStatus"></span></div></footer>
   </main>
-</div>
-
-<div class="dl" id="dlPill" hidden>
-  <div class="dl-head"><span class="dl-ico" id="dlIco">↓</span><b id="dlTitle">正在接收回答</b><button class="dl-x" id="dlX" aria-label="关闭" title="关闭" hidden>×</button></div>
-  <div class="dl-bar"><i id="dlBar"></i></div>
-  <div class="dl-meta" id="dlMeta">等待模型响应…</div>
-  <div class="dl-actions" id="dlActions"><button class="btn tiny" id="dlCancel">取消</button></div>
 </div>
 
 <div class="scrim" id="settingsScrim" hidden>

@@ -16,6 +16,8 @@ state.embeddingNeedsRestart = false;
 function applyDeveloperMode(on) {
   state.developerMode = !!on;
   document.body.dataset.developer = on ? '1' : '0';
+  // 状态栏的速率/token 是验收证据：开发者模式关着的时候，性能明细一律不出现。
+  applyPrefs();
   // 代理是实验性能力：默认不进导航，只有开发者模式才出现。
   document.querySelectorAll('[data-nav="proxy"]').forEach(item => {
     item.hidden = state.proxyAvailable === false || !on;
@@ -28,7 +30,12 @@ function applyDeveloperMode(on) {
     if (token) token.textContent = '';
     const save = document.getElementById('saveStatus');
     if (save) save.textContent = '';
+    const dev = document.getElementById('devStatus');
+    if (dev) dev.textContent = '';
+    if (typeof setSpeedIdle === 'function') setSpeedIdle();
   }
+  // 账单摘要挂在会话下方：开关一变就得跟着出现或消失，不能等下一轮回答。
+  if (typeof updateSummary === 'function') updateSummary();
 }
 
 let activeMaxInput = 0;
@@ -95,7 +102,8 @@ function applyPrefs() {
   document.documentElement.dataset.themeMode = state.prefs.theme;
   document.documentElement.style.setProperty('--msg-font', `${Number(state.prefs.fontSize) || 14}px`);
   document.body.dataset.steps = state.prefs.stepDetail;
-  document.body.dataset.perf = state.prefs.perfDetail;
+  // 开发者模式是总闸：关着的时候，即使上次选了「详细」也不显示任何数字。
+  document.body.dataset.perf = state.developerMode ? state.prefs.perfDetail : 'hide';
 }
 applyPrefs();
 if (window.matchMedia) {

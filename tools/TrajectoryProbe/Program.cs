@@ -72,6 +72,15 @@ internal static class Program
             Check("tokens survive the round trip",
                 saved!.Turns[0].InputTokens == 1_200 && saved.Turns[0].OutputTokens == 300,
                 $"{saved.Turns[0].InputTokens}/{saved.Turns[0].OutputTokens}");
+            // 只读集合属性不会被 System.Text.Json 填回来：统计里有轮次、正文却是「还没有轨迹」，
+            // 就是这条链路上真实发生过的错误。所以必须断言内容，而不只是轮次数量。
+            Check("steps survive the round trip",
+                saved.Turns[0].Steps.Count == built.Steps.Count && saved.Turns[0].Steps.Count > 0,
+                $"{saved.Turns[0].Steps.Count}/{built.Steps.Count}");
+            Check("the round trip keeps step kinds and text",
+                saved.Turns[0].Steps.Any(step => step.Kind == "tool" && step.Name == "list_dir") &&
+                saved.Turns[0].Steps.Any(step => step.Kind == "assistant" && step.Final),
+                string.Join(",", saved.Turns[0].Steps.Select(step => step.Kind)));
             Check("the file sits inside the conversation folder",
                 File.Exists(Path.Combine(sessions.Ensure("conv-1", "轨迹测试"), "trace.json")));
             Check("Chinese text is stored as text, not \\u escapes",
