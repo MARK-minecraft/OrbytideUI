@@ -67,10 +67,11 @@ function renderAnything() {
   renderKbDetail();
   if (state.kbDocTab === 'documents') {
     renderDocumentsTab();
+    // 任务中心是宿主侧的账（排队/被中断/失败的原因都记在宿主），引擎挂了也必须能看。
+    post('anything.jobs.list', { requestId: newRequestId() });
     if (a.ready) {
       kbRefreshDocuments();
       post('anything.documents.types', { requestId: newRequestId() });
-      post('anything.jobs.list', { requestId: newRequestId() });
     }
   }
   if (a.ready) post('anything.workspaces', { requestId: newRequestId() });

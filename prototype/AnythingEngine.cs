@@ -241,7 +241,7 @@ internal sealed class AnythingEngine : IDisposable
         var node = FindNode();
         if (node is null)
         {
-            lock (gate) SetStatus(AnythingState.Unavailable, "找不到 Node.js，知识库不可用");
+            lock (gate) SetStatus(AnythingState.Unavailable, NodeMissingMessage());
             return Status;
         }
 
@@ -436,7 +436,7 @@ internal sealed class AnythingEngine : IDisposable
     private (bool ok, string? message) TryStartChildren(CancellationToken cancellationToken)
     {
         var node = FindNode();
-        if (node is null) return (false, "找不到 Node.js");
+        if (node is null) return (false, NodeMissingMessage());
 
         serverPort = FindFreePort();
         collectorPort = FindFreePort();
@@ -713,14 +713,7 @@ internal sealed class AnythingEngine : IDisposable
 
     private string? FindNode()
     {
-        var roots = new List<string?>
-        {
-            Path.Combine(serviceRoot, "node.exe"),
-            Path.Combine(AppContext.BaseDirectory, "node.exe"),
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "nodejs", "node.exe"),
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "nodejs", "node.exe"),
-        };
-        foreach (var root in roots)
+        foreach (var root in NodeCandidates())
         {
             if (!string.IsNullOrWhiteSpace(root) && File.Exists(root)) return root;
         }
@@ -735,6 +728,22 @@ internal sealed class AnythingEngine : IDisposable
         }
         return null;
     }
+
+    /// <summary>Where <see cref="FindNode"/> looks, in order, before it gives up on PATH.</summary>
+    private IEnumerable<string> NodeCandidates()
+    {
+        yield return Path.Combine(serviceRoot, "node.exe");
+        yield return Path.Combine(AppContext.BaseDirectory, "node.exe");
+        yield return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "nodejs", "node.exe");
+        yield return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "nodejs", "node.exe");
+    }
+
+    /// <summary>
+    /// "找不到 Node.js" is not something a user can act on. A published build ships the
+    /// engine but not the runtime, so the honest message names the exact path that fixes it.
+    /// </summary>
+    private string NodeMissingMessage()
+        => $"找不到 Node.js。把 node.exe 放到 {Path.Combine(AppContext.BaseDirectory, "node.exe")}（或安装 Node.js LTS）后重试。";
 
     /// <summary>Streams child output into a per-component log, redacting secrets on the way.</summary>
     private async Task DrainAsync(Process child, string logPath, string name)

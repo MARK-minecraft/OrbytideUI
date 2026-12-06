@@ -576,3 +576,41 @@ tools/run-tests.ps1
 1. 08 的模型回合必须在有 Key 的环境补一次真实问答，并把"回答含 `[n]` 且 n 指向夹具"写进 E2E。
 2. `citationId` 目前按 `c1..cn` 生成，只在一轮内唯一；跨轮对比需要带 turnIndex。
 3. 引用目前整段落盘，长文档会撑大会话文件；07 的指纹落地后可只存 location+hash+摘要。
+
+---
+
+## 08 复核修复：文档库布局、引擎未就绪门禁、Node 缺失提示
+
+界面复核（知识库整页截图）暴露了三个问题，都不属于 08 新增代码，但都发生在 08 承诺的页面上。
+
+### 改动
+
+| 文件 | 性质 | 内容 |
+|---|---|---|
+| `web/styles/panels.css` | 修缺陷 | `#kbDocPane` 不再继承 `.kb-body` 的 `236px 1fr` 栅格，改为单列 flex；`.kb-split>section, .kb-split>aside` 补 `min-width:0`；新增 1180px / 940px 两级降级（双栏变单栏、搜索栏折行） |
+| `web/js/documents.js` | 修缺陷 | 引擎未就绪时渲染"未就绪 + 原因 + 重试/日志"，不再渲染读不到类型的导入表单；任务中心保留 |
+| `web/js/knowledge.js` | 修缺陷 | `anything.jobs.list` 不再受 `a.ready` 限制（任务是宿主侧的账，引擎挂了也要能看） |
+| `AnythingEngine.cs` | 改文案 | `FindNode` 抽出 `NodeCandidates()`；失败信息改为"把 node.exe 放到 <exe 目录>\node.exe（或装 Node.js LTS）后重试" |
+| `tools/WebProbe/probe.mjs` | 加断言 | `[14]` 14 项：栅格归属、两级降级规则、引擎未就绪态、就绪后表单回归 |
+| `prototype/publish/stage08/node.exe` | 运行时载荷 | 发布目录补上 node.exe（v22.23.4），此前只有 `publish/current` 有 |
+
+### 真问题（截图指向的）
+
+1. **文档库在任何窗口宽度下都是坏的**，不是"窄屏才坏"。`#kbDocPane` 复用了 `.kb-body`（`display:grid;grid-template-columns:236px 1fr`）来拿 `flex:1` 与 `min-height:0`，但整页只有一个 `.kb-split` 子元素：它落进**第一列 236px**，内部再按 `minmax(0,1fr) 268px` 分栏，左栏被算成 0 宽。文字竖排、面板重叠、分页器挤成一列，全部由此而来。
+   - 复现方式与判据：jsdom 不做布局，06/08 的 WebProbe 只断言了 DOM 存在，所以 100+ 项检查全过而页面是烂的。修复后补的是"栅格归属"断言（样式表层面），并在日志里记下：**这类缺陷只能靠真实截图发现，不能宣称被测试覆盖**。
+2. **引擎挂了，文档库还摆着一个死的导入表单**。"支持的文档类型由本地引擎决定：正在读取…"会永远转下去，按钮全灰但看起来像"能用"。违反 ADR-0008（知识相关界面必须给原因与重试）。
+3. **发布目录缺 node.exe，报错只说"找不到 Node.js"**。用户无法据此做任何事。现在直接给路径。
+
+### 真实命令与结果
+
+```
+dotnet build -c Debug     0 警告 0 错误
+tools/run-tests.ps1       780 checks passed in 126.6s
+                          （WebProbe 219，其中 [14] 14 项为本次新增）
+```
+
+### 未验证项
+
+- 真实 WebView2 渲染仍只有用户截图为准：1180/940 两级降级的实际观感未在应用内确认。
+- `publish/stage08/node.exe` 是手工补进发布目录的；**发布脚本还没把它自动化**（20 阶段随安装器解决，当前先记录在案）。
+

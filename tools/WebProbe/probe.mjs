@@ -860,6 +860,51 @@ const lastRow = [...document.querySelectorAll('.message.assistant')].pop();
 check('an empty retrieval says so plainly', [...document.querySelectorAll('.ragstat')].pop()?.textContent.includes('没有找到'));
 check('an empty retrieval leaves no source cards', !lastRow?.querySelector('.srclist .srcitem'));
 
+
+console.log('\n[14] documents tab: who owns the layout, and the engine-down state');
+
+// 文档库页借用了 .kb-body 的 flex:1 / min-height:0，却也把它的 236px 双栏栅格一起继承了。
+// 整个 tab 只有一个 .kb-split 子元素，落进第一列后左栏被 236-268 挤成 0 宽：任何窗口宽度下
+// 文字都竖排、面板互相重叠（不是"窄屏才坏"）。jsdom 不做布局计算，所以这里守两条可判定的规则：
+// 样式表必须把 #kbDocPane 的栅格改掉；引擎没起来时不许留下一个看起来能用的导入表单。
+const css = fs.readFileSync(path.join(webDir, 'styles/panels.css'), 'utf8');
+check('the documents pane stops inheriting the two-column grid',
+  /#kbDocPane\{[^}]*display:flex/.test(css) && !/#kbDocPane\{[^}]*grid-template-columns:236px/.test(css));
+check('split children may shrink (no zero-width column)',
+  /\.kb-split>section,\s*\.kb-split>aside\{min-width:0\}/.test(css));
+check('a narrow window stacks the split instead of squeezing it',
+  /@media \(max-width: 1180px\)[\s\S]{0,400}?\.kb-split \{ grid-template-columns: minmax\(0, 1fr\); \}/.test(css));
+check('a very narrow window stacks the search bar too',
+  /@media \(max-width: 940px\)[\s\S]{0,400}?\.kb-docbar \{ grid-template-columns: minmax\(0, 1fr\); \}/.test(css));
+
+window.handleMessage({
+  data: { type: 'anything.state', payload: { ready: false, running: false, state: 'Unavailable',
+    message: '找不到 Node.js。把 node.exe 放到 C://app//node.exe（或安装 Node.js LTS）后重试。' } }
+});
+document.querySelector('[data-kbtab="documents"]').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+await wait(30);
+const docPane = () => document.querySelector('#kbDocPane');
+check('engine down: the documents tab says why it is empty', /引擎/.test(docPane().textContent));
+check('engine down: the real reason is shown, not a spinner', docPane().textContent.includes('node.exe'));
+check('engine down: no dead import form', !docPane().querySelector('#kbPickFiles') && !docPane().querySelector('#kbDocSearch'));
+check('engine down: retry and logs are still offered',
+  !!docPane().querySelector('[data-kb-start]') && !!docPane().querySelector('[data-kb-logs]'));
+check('engine down: queued jobs stay visible', !!docPane().querySelector('#kbJobList'));
+
+window.handleMessage({ data: { type: 'anything.state', payload: { ready: true, running: false, state: 'Ready', message: '' } } });
+await wait(20);
+// 状态事件会整页重绘；点回文档库一次，无论它是否已经是当前页都无副作用。
+document.querySelector('[data-kbtab="documents"]').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+await wait(30);
+const split = docPane().querySelector('.kb-split');
+check('engine ready: the tab is one split with a library and a side panel',
+  split?.children.length === 2 && split.children[0].tagName === 'SECTION' && split.children[1].tagName === 'ASIDE');
+check('engine ready: the import form is back', !!docPane().querySelector('#kbPickFiles'));
+check('engine ready: the file picker is usable again', docPane().querySelector('#kbPickFiles').disabled === false);
+check('engine ready: search, sort and folder filters are present',
+  !!docPane().querySelector('#kbDocSearch') && !!docPane().querySelector('#kbDocSort') && !!docPane().querySelector('#kbDocFolder'));
+check('engine ready: the pager is present', !!docPane().querySelector('#kbPrevPage') && !!docPane().querySelector('#kbNextPage'));
+
 console.log(failures === 0 ? '\nALL PASS' : `\n${failures} FAILED`);
 dom.window.close();
 process.exit(failures === 0 ? 0 : 1);

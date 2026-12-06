@@ -45,6 +45,27 @@ function renderDocumentsTab() {
   const a = state.anything;
   const membersView = state.kbDocView === 'members';
 
+  // 引擎没起来时，导入表单是死的：文档类型读不到、按钮全灰、
+  // "支持的文档类型由本地引擎决定：正在读取…"永远转下去。按 ADR-0008，知识相关界面
+  // 必须说清"未就绪 + 原因 + 重试"，不许留一个看起来能用、其实什么都不做的表单。
+  if (!a.ready) {
+    host.innerHTML = `
+      <div class="kb-split">
+        <section>
+          ${kbEngineEmptyHtml()}
+          <p class="kb-importnote">引擎未就绪时不能导入、也不能检索；已排队和被中断的任务仍会列在右侧。</p>
+        </section>
+        <aside>
+          <div class="sect-title" style="margin-top:0"><b>任务中心</b></div>
+          <div class="kb-jobs" id="kbJobList"></div>
+        </aside>
+      </div>`;
+    host.querySelector('[data-kb-start]')?.addEventListener('click', () => post('anything.start'));
+    host.querySelector('[data-kb-logs]')?.addEventListener('click', () => post('app.openLogs'));
+    renderJobList();
+    return;
+  }
+
   host.innerHTML = `
     <div class="kb-split">
       <section>

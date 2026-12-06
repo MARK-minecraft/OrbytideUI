@@ -232,7 +232,12 @@
 .kb-selectall{display:flex;align-items:center;gap:7px;font-size:11px;color:var(--fg2);margin-bottom:7px}
 /* ---- 文档库双视图：搜索、排序、分页与行内操作 ---- */
 .kb-viewseg{margin-bottom:9px}
-#kbDocPane{position:relative}
+/* 文档库页沿用 .kb-body 是为了 flex:1/min-height:0，但不能继承它的 236px 双栏栅格：
+   整页只有一个 .kb-split 子元素，落进第一列后左栏宽度被 236-268 挤成 0，文字变成竖排。
+   这是"任何窗口宽度都坏"，不是窄屏问题（见 EXECUTION_LOG 08 的复现记录）。 */
+#kbDocPane{display:flex;flex-direction:column;padding:14px;overflow:auto;min-height:0;position:relative}
+#kbDocPane>.kb-split{flex:1;min-height:0}
+.kb-split>section,.kb-split>aside{min-width:0}
 .kb-docbar{display:grid;grid-template-columns:minmax(0,1fr) 104px 132px;gap:6px;margin-bottom:9px}
 .kb-docbar .input{padding:6px 8px;font-size:12px}
 .kb-pager{margin-left:auto;display:inline-flex;gap:5px}
@@ -329,3 +334,19 @@
 body:not([data-developer="1"]) .dev-only { display: none !important; }
 body:not([data-developer="1"]) .tmeta,
 body:not([data-developer="1"]) #modeHint { display: none; }
+
+/* ---------- 窄窗口降级 ----------
+   桌面端也允许把窗口拉到 900×600，此时侧栏已折叠、内容区只剩 ~660px：
+   文档库的"列表 + 导入"双栏会把左栏压到 380px 以下，导入表单挤成一列。 */
+@media (max-width: 1180px) {
+  .kb-split { grid-template-columns: minmax(0, 1fr); }
+  .kb-split > aside { border-top: 1px solid var(--line); padding-top: 12px; margin-top: 4px; }
+  .kb-docbar { grid-template-columns: minmax(0, 1fr) 104px; }
+  .kb-docbar #kbDocFolder { grid-column: 1 / -1; }
+}
+@media (max-width: 940px) {
+  .kb-body { grid-template-columns: 190px minmax(0, 1fr); }
+  .kb-selectall { flex-wrap: wrap; }
+  .kb-docbar { grid-template-columns: minmax(0, 1fr); }
+  .kb-docbar #kbDocFolder { grid-column: auto; }
+}
