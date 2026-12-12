@@ -11,5 +11,19 @@
     <Grid>
         <wv2:WebView2 x:Name="IdeWebView" Visibility="Collapsed" />
         <wv2:WebView2 x:Name="AssistantWebView" />
+        <!-- 兜底层面：WebView2 空白时窗口不该只剩背景色。
+             它在页面自检通过之后才被撤掉，所以“看得见这一层”意味着这里必须写原因。 -->
+        <Border x:Name="BootVeil" Background="#131314">
+            <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" MaxWidth="720">
+                <TextBlock x:Name="BootVeilTitle" Text="正在加载界面…"
+                           Foreground="#c9ced6" FontSize="14" HorizontalAlignment="Center" />
+                <TextBlock x:Name="BootVeilNote" Text=""
+                           Foreground="#8a8f98" FontSize="12" Margin="0,10,0,0"
+                           TextWrapping="Wrap" TextAlignment="Center" HorizontalAlignment="Center" />
+                <TextBlock x:Name="BootVeilHint" Text=""
+                           Foreground="#5d636d" FontFamily="Consolas" FontSize="11" Margin="0,14,0,0"
+                           TextWrapping="Wrap" TextAlignment="Center" HorizontalAlignment="Center" />
+            </StackPanel>
+        </Border>
     </Grid>
 </Window>

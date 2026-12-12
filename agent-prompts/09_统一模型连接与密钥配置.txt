@@ -1,0 +1,26 @@
+09：统一模型连接、密钥、Anything 工作区设置与配置同步
+
+先读 00 总控、03 密钥初始化、08 统一 RAG 和 ChatSettingsStore/updateENV 的真实实现。本编号消除双设置和双密钥，不通过把秘密写进 Anything .env 来图省事。
+
+目标
+用户只在 OrbytideUI 管理模型连接。知识问答、Anything Agent、嵌入和工作区覆盖都从这些连接派生，且现有加密配置无损迁移。
+
+具体工作
+1. 盘点 ChatSettings、ProviderConnection、ModelConnection、ModelCatalog 与 Anything LLM_PROVIDER/generic-openai/Ollama 等映射，写出支持矩阵和字段转换测试。未支持的提供方明确显示，不静默选择错误默认。
+2. OrbytideUI ChatSettingsStore 是唯一面向用户的连接与密钥权威。建立 AnythingSettingsSync，将选中的连接/模型映射为 Anything 需要的运行配置；不复制出一套可独立编辑的永久密钥数据库。
+3. 密钥继续使用 DPAPI/档案密钥保护，仅宿主解密。交给子进程时优先内存环境和受控通道，禁止命令行、URL、WebMessage、localStorage、普通日志和崩溃报告。Anything updateENV 若会持久化明文，必须改为不落秘密或写入受保护的用户配置实现。
+4. 模型切换时定义生效边界：进行中的请求不切换；后续 Anything Agent 请求使用新快照；需要重启的服务进行最小范围受控重启，不能中断无关文档任务。
+5. 实现空间级覆盖：继承应用默认、选择已配置连接/模型、temperature/history/prompt/chatMode 等。只保存连接和模型的稳定 ID 快照，不在每个空间重复保存 Key。
+6. RAG 主生成使用 OrbytideUI 当前连接；Anything 内部 Agent 使用解析后的工作区快照。UI 能回答“这次回答用了哪个连接和模型”，包括本地/云端和成本元数据。
+7. 模型目录同步仍由现有 ModelCatalog 负责。Anything 不应独立拉取/维护另一套 600 模型列表并造成 UI 卡顿；需要时用宿主同步或缓存。
+8. 支持 Ollama 与 OpenAI 兼容端点的 base URL、可选 Key、模型上下文窗口、超时和自定义 Header（仅实际支持项）。Header 中秘密也要加密，不得通过设置 state 全量回显。
+9. 旧 anything-key.json、旧手工 Anything 设置和旧聊天配置做一次性迁移：先备份、验证新配置、再弃用旧秘密；失败保留旧配置可用。不要把 LocalMachine 保护误当跨机器可迁移。
+10. 设置导出默认不含密钥；加密导出/导入在 16 完整实现。本编号确保不会意外导出。
+11. 增加单元/契约测试：每个支持提供方的映射、空 Key 与本地无 Key、Unicode 密码、特殊 Header、配置重启、旧配置迁移、秘密扫描、工作区覆盖和模型快照。
+12. 运行现有 Session/Settings/AgentTools/Web 探针和真实 Ollama 或 mock OpenAI 兼容端点集成测试。无真实云 Key 时不执行收费请求，不宣称验证过所有提供方。
+
+验收
+- 设置页只有一个模型连接管理入口；Anything 不再要求单独粘贴聊天 Key。
+- 普通聊天、RAG 和 Anything Agent 的工作区默认连接行为一致，覆盖规则可预测。
+- 磁盘、IPC、日志和崩溃转储自动扫描不含测试秘密。
+- 旧设置可解密且继续保存；测试、文档和本地提交完成，不 push。

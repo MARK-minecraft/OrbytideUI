@@ -1,0 +1,32 @@
+19：完整自动化测试矩阵、真实 AnythingLLM E2E 与发布门禁
+
+先读 00 总控和 01-18 全部 EXECUTION_LOG。把分散探针收敛成可信测试体系。测试数量不是目标，关键路径和失败可诊断性才是。
+
+具体工作
+1. 审计现有 IpcGen、IpcProbe、AgentToolsProbe、SessionProbe、LogProbe、ProxyProbe、WebProbe、InstanceProbe 及新增测试，建立需求→测试映射，找出“只测 UI 状态、不测真实服务”的空白。
+2. 扩展 tools/run-tests.ps1：统一发现/运行各层测试，支持 -Only、-Quiet、真实服务 E2E 可选开关和详细日志；返回码可靠，一个步骤失败不能最终显示全 PASS。
+3. 单元层：DTO/JSON、设置映射、token、引用、任务状态机、会话映射、提示词组合、工具 schema、迁移、路径/权限、安全和性能数据结构。
+4. 契约层：用真实 Anything API 响应夹具和 stub HttpMessageHandler 测公共 API、错误/部分成功、分页、SSE/WebSocket 分片、取消和版本不兼容。夹具脱敏并注明上游版本。
+5. Node 层：对内置补丁运行 Anything server/collector 相关 lint/test；无头模式、loopback、配置路径、禁用 frontend/遥测、初始化脚本都要有测试。
+6. 真实 E2E 在临时数据目录启动 server+collector，至少完成：
+   - 自动初始化与鉴权；
+   - 创建工作区、上传 TXT/小型 PDF/DOCX、解析并嵌入；
+   - vector-search 召回；
+   - OrbytideUI RAG 生成用可控 mock LLM，来源映射到真实文档；
+   - 线程/历史重启恢复；
+   - 删除/重建索引/备份恢复；
+   - 测试 MCP/Flow/记忆的完整路径；
+   - 关闭无子进程。
+7. mock LLM 只控制生成文本，不伪造检索结果、嵌入、API 返回或文件落盘。默认测试不调用收费云 API；可选真实 Ollama/OpenAI 测试有显式环境开关。
+8. UI 层使用 jsdom 验证真实脚本，再增加可执行的 Windows UI smoke：窗口启动、导航、创建空间、导入任务、聊天引用、键盘、错误、关闭。工具不能控制 GUI 时提供明确人工脚本并标记未自动执行。
+9. 故障注入矩阵：断网、401/403/429/500、慢流/断流、取消、端口占用、collector 不在线、迁移中断、数据库损坏、磁盘满、模型不存在、MCP 崩溃、Flow 循环、恶意 HTML/URL/文件。
+10. 每个缺陷修复必须有回归测试； flaky 测试先定位，禁止用多次自动重跑直到绿来掩盖。重试仅用于收集诊断且报告 flaky。
+11. 测试产物存被 ignore 的临时目录，结束后清理；失败保留最小脱敏现场。不得污染真实 %LocalAppData%\OrbytideUI 或用户工作区。
+12. 更新 .vscode/tasks.json 和文档，让构建、快速测试、完整 E2E、安装器 smoke 一条命令可运行。测试报告包含实际数量、耗时、跳过和原因。
+13. 建立发布门禁文件：P0/P1 功能、迁移、安全、离线和安装测试必须全绿；任何未测关键项只能内部测试包，不能标记 RC。
+
+验收
+- 从新克隆按文档运行一条命令可完成快速测试；完整 E2E 不依赖外层参考目录。
+- 人为制造一个失败时总入口非零且汇总不再显示成功。
+- 核心 Anything 整合有真实进程和数据库测试，不只是 mock。
+- 更新需求映射、发布门禁和 EXECUTION_LOG，本地提交不 push。

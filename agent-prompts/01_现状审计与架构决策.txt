@@ -1,0 +1,35 @@
+01：现状审计、完整能力矩阵与架构决策
+
+你正在 desktop Git 根目录工作。先完整阅读 agent-prompts/00_总控与执行顺序.txt 并遵守。这个编号的任务是形成可信基线和可执行架构，不要急着写一大套业务代码。
+
+目标
+把“当前到底有什么、AnythingLLM 全部能做什么、最终谁负责什么”查清楚，防止后续 AI 只做一个上传框就宣称完全整合。
+
+必须核实的当前事实
+1. 当前 OrbytideUI 是 WPF + 自有 WebView2；Ipc/Contracts.cs 是 IPC 真源；ChatPipeline、SessionStore、ChatSettingsStore、ToolPermission、AnythingManager、AnythingBridge、knowledge.js 是关键路径。
+2. 当前 AnythingManager 只启动 server/index.js，未托管 collector；只封装 workspaces、vector-search、upload；AnythingBridge 仍会打开浏览器；前端仍展示 uiUrl、手工 API Key 和原始 JSON。
+3. AnythingLLM 1.20.0 快照包含 server、collector、frontend、Prisma、LanceDB、本地/远端嵌入、工作区、线程、Agent、MCP、Flows、记忆、定时任务等。以上均需用源码再次验证，不要照抄结论而不检查。
+4. 当前仓库有本地提交未推送。不要处理网络，不要 push。
+
+具体工作
+1. 运行 git status、git log -5、dotnet build、tools/run-tests.ps1，记录真实基线和已有失败。不要为了让基线好看而修无关问题。
+2. 画出现状数据流：Web UI ↔ IPC ↔ MainWindow/ChatPipeline/AnythingManager ↔ AnythingLLM server/collector ↔ SQLite/LanceDB/文档目录；标出密钥、会话和权限所在位置。
+3. 遍历 AnythingLLM server/endpoints、endpoints/api、models、utils/agents、jobs 和 collector，建立完整能力矩阵。每项标记：原生直接整合 / 通过内部适配器整合 / 单用户桌面不适用 / 暂缺公共 API / 安全风险 / 对应后续编号。
+4. 能力矩阵至少覆盖：工作区 CRUD 与设置、文档库/文件夹/移动/删除/固定/重新嵌入、文件/URL/原始文本/数据连接器、嵌入与向量库、检索/rerank、聊天/chat/query/automatic、附件、线程与历史、来源引用、Agent 技能、WebSocket 流、MCP、Agent Flows、生成文件、记忆、slash commands、prompt variables、定时任务、文档同步、导入导出、多用户/embed/社区/Telegram/浏览器扩展。不得遗漏后只写“其他”。
+5. 编写 API_MAP：公共 /api/v1 与内部 /api 分开记录，列出认证、请求/响应、SSE/WebSocket、分页、错误和部分成功语义。重点记录 upload 在 HTTP 200 时仍可能 success=false，以及 update-embeddings 才完成向量入库。
+6. 编写 ARCHITECTURE.md 和 ADR：
+   - 采用内置无头 server + collector，不构建 frontend/public。
+   - OrbytideUI 持有唯一用户界面、用户会话、模型/密钥和权限权威。
+   - RAG 目标路径为 AnythingLLM 检索 + OrbytideUI ChatPipeline 生成，保留现有流式、停止、重试、成本和代码工具；如短期必须用 Anything stream-chat，明确适配边界与退出条件，不得形成第二套永久配置。
+   - Anything 特有 Agent 能力通过受控适配器进入同一时间线，所有副作用仍经 OrbytideUI 审批。
+   - 数据目录、端口、密钥、服务生命周期、迁移、备份与故障降级。
+7. 定义稳定领域模型和 ID：KnowledgeWorkspace、KnowledgeDocument、IngestionJob、Citation、KnowledgeThreadMapping、EmbeddingProfile、ServiceHealth。不要提前过度设计接口，只确定边界和命名。
+8. 把 02-24 的依赖关系写成一页检查表，指出可以并行与必须串行的部分。若发现提示词顺序有技术问题，可调整后续执行说明，但不能跳过完整能力矩阵。
+9. 新建 docs/anythingllm-native/EXECUTION_LOG.md，写入本论基线、文档、未验证项。除测试探针和文档外，本编号不要实现大规模运行时代码。
+
+验收
+- 能从能力矩阵追踪每个 AnythingLLM 主要端到后续实现或明确的不适用理由。
+- 架构明确禁止浏览器/iframe/frontend，明确不存在双重会话与密钥权威。
+- 基线命令和结果真实可复现。
+- 文档路径在 desktop 仓库内，外层参考目录无改动。
+- 完成差异审阅和本地提交，不 push。

@@ -101,10 +101,14 @@ function setPage(page, announce = false) {
   if (onTrail) {
     $('#thread').hidden = true;
     $('#summary').hidden = true;
+    // 空对话时 hero（欢迎语 + 输入框）还挂着；切到轨迹页就得让位，
+    // 否则一页里两块内容叠着。回来时按 state 恢复：空对话显 hero，有对话显 thread。
+    $('#hero').hidden = true;
     renderTrail();
     // 磁盘上的轨迹才是事实：进页面先问宿主要一次。
     post('trajectory.get', { requestId: `tr-${Date.now().toString(36)}` });
   } else {
+    $('#hero').hidden = app.dataset.state !== 'empty';
     $('#thread').hidden = app.dataset.state !== 'chat';
     updateSummary();
     scrollThread();

@@ -1,0 +1,24 @@
+04：类型化 AnythingLLM 客户端、SSE/WebSocket 基础与严格 IPC 契约
+
+先读 00 总控、01 API_MAP 和 03 运行时实现。本编号建立长期可维护的通信底座，后续所有 UI 只能使用它，不再转发原始 JSON 字符串。
+
+具体工作
+1. 在 C# 宿主实现集中的 AnythingClient/知识服务客户端。封装 BaseUrl、鉴权、超时、取消、重试边界、健康版本和统一错误模型；复用有限 HttpClient，不为每次调用 new 一个无约束客户端。
+2. 为 01 能力矩阵中本阶段及后续需要的方法建立强类型 DTO：Workspace、WorkspaceSettings、DocumentNode、DocumentItem、EmbeddingResult、VectorSearchResult、CitationSource、Thread、ChatChunk、AgentEvent、ApiError、Pagination 等。字段可空性与上游实际响应一致。
+3. JSON 使用明确序列化选项和契约测试。上游返回数组/单对象/空响应的差异要在适配器处理，不能传到 UI 后猜测。
+4. 所有 HTTP 调用检查状态码和业务字段；错误包含 status、endpoint 的安全标识、上游 message、requestId，不暴露 Authorization 或文档全文。400/401/403/404/409/422/429/500 有可区分行为。
+5. 实现增量 SSE 解码器：正确处理跨 TCP 读的 data 行、多行事件、注释、CRLF、[DONE] 或 Anything 实际 close 标志；不能把整个响应 ReadAsString 后再假装流式。支持 CancellationToken 和断流收尾。
+6. 为 Anything Agent WebSocket 建立可复用协议适配基础，但本编号不要求完成所有 Agent UI。消息解析必须验证类型、id 和顺序，迟到的旧消息不能污染新请求。
+7. 所有面向前端的载荷改为强类型对象/数组，不再使用 anything.workspaces/search/uploaded 的 json 字符串。需要原始响应排查时仅写脱敏诊断日志，不将原始 JSON 当正式 UI。
+8. 按既有规则扩展 Ipc/Contracts.cs，运行 IpcGen，更新 IpcRouter、AnythingBridge 和 web 脚本。新增 requestId、ok/error、items/itemsCount 等一致字段；所有异步回执可关联、可取消、可忽略迟到响应。
+9. 删除产品中的 Anything 网页通路：anything.open、OpenAnythingUi、Process.Start(Anything URL)、uiUrl、打开浏览器按钮及对应契约/测试。普通聊天和设置不得依赖这些旧字段。Anything URL/端口/API Key 不发送到 Web 前端。
+10. 删除手工 Anything API Key 设置路径，迁移为“内置服务自动管理”。如需高级诊断，只显示“凭据已安全配置”，不显示秘密。
+11. 提供 HttpMessageHandler stub 契约测试和至少一组真实无头 server 测试，覆盖 DTO、分页、错误、SSE 分片/取消、旧 requestId、上传部分成功。不要让云 API 成为默认测试依赖。
+12. 更新 IpcProbe/WebProbe，使旧原始 JSON 和网页入口被回归测试明确禁止。运行全套测试与 Node 相关测试。
+
+验收
+- 前端不再拼接或调用 Anything URL，也接触不到 API Key。
+- 代码中没有以 json 字符串承载正式 Anything 工作区/检索/上传结果的 IPC。
+- SSE 可用人为分片到每个字节的输入通过测试，取消及时停止。
+- 旧请求、HTTP 错误和上游 success=false 不会显示为成功。
+- 文档更新、全套测试、差异审阅和本地提交完成，不 push。

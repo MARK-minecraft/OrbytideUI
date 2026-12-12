@@ -1,0 +1,23 @@
+21：GitHub Actions、依赖供应链、构建产物与发布工程
+
+先读 00 总控、19 测试门禁、20 打包和当前仓库结构。只创建工程配置和文档，不修改本机 DNS/代理，不自动 push 或发布 Release。
+
+具体工作
+1. 建立 Windows CI（GitHub Actions windows-latest），固定 .NET、Node、Yarn 版本，检出 desktop 仓库后不需要任何外层资料即可完成构建和快速测试。
+2. 对 NuGet/npm 使用 lockfile 和合理缓存；缓存 key 包含 OS、架构、锁文件和运行时版本。禁止 CI 每次执行无约束最新版安装。
+3. CI 阶段分开：静态/许可/secret 扫描 → .NET build → IpcGen --check → 快速探针/WebProbe → Anything Node lint/tests → 无头真实 E2E → 打包 smoke。失败及时终止并在汇总显示真实状态。
+4. 完整 E2E 的端口、临时目录和进程在 runner 上隔离；失败上传脱敏日志和最小测试夹具，不上传模型 Key、用户目录或整个数据库。
+5. 添加依赖漏洞和许可证检查，区分直接/传递依赖与生产/开发依赖。网络不可用或扫描器失败是 unknown/fail，不得当 pass；高危生产漏洞按政策阻断。
+6. 构建可复现：记录源码 commit、Anything UPSTREAM、Node/.NET/依赖版本、构建时间和产物 hash。能使用 GitHub artifact attestations/provenance 时添加，不能则至少提供 SHA256SUMS 和构建日志。
+7. 发布工作流采用手动触发和明确版本输入，依赖所有门禁；生成 Full/Minimal（若保留）、SBOM、licenses、校验和、安装 smoke 报告和变更日志。不得仅凭 main 分支每次提交自动发布。
+8. Release 资产不含 frontend、node_modules 源缓存、测试临时目录、签名私钥或用户数据。签名作为独立安全步骤，秘密仅存 GitHub Environments；没有证书就输出未签名状态。
+9. PR CI 不暴露秘密，不运行来自 fork 的任意安装脚本并同时提供凭据。第三方 GitHub Actions 固定到可信版本/commit，权限最小化。
+10. 添加 main 分支保护建议、CODEOWNERS（如适合）、依赖更新策略和紧急安全补丁流程；不要改用户 GitHub 账户设置。
+11. 本机当前 GitHub 网络问题不在本任务处理。CI 文件通过静态检查/可用的本地等价命令验证；未实际推送运行的工作流标为“待 GitHub 首跑验证”。
+12. 更新 README 徽章只能在真实工作流路径存在后添加，不能使用假绿色徽章。
+
+验收
+- CI 从新克隆可重现本地构建测试，外层 anything-llm-master 不存在也能通过。
+- 任一门禁失败都不会产出“可正式发布”的标记。
+- 产物有 hash/SBOM/许可，日志无秘密，第三方依赖可追溯。
+- 更新发布文档与 EXECUTION_LOG，本地提交不 push。

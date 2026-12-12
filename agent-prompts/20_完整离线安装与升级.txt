@@ -1,0 +1,23 @@
+20：完整离线安装包、运行时依赖、升级与回滚
+
+先读 00 总控、02 可复现构建、03 运行时、07 本地模型、16 迁移、19 发布门禁以及 installer/OrbytideUI.iss、publish-core.ps1。目标是干净 Windows 机器安装即用，而不是安装后才发现缺 Node/collector/Prisma/模型。
+
+具体工作
+1. 盘点完整运行负载：.NET 自包含、WebView2 引导、Node Windows x64 运行时、Anything server/collector 生产 node_modules、Prisma client/engines、LanceDB 原生库、sharp/image 依赖、必要的 transformer/tokenizer、OCR/浏览器等可选组件及各自许可证。
+2. 默认提供 Full 安装包：包含无头 Anything 引擎和默认本地嵌入模型，断网可完成工作区创建、文档导入/嵌入/RAG（聊天生成可使用已配置本地模型）。不要再默认提供一个缺少 Anything 的“完整包”。
+3. 可保留 Core/Minimal 包，但名称和界面必须明确不含本地知识引擎/本地模型，功能缺失显示真实状态；不得以静默联网下载补全来冒充离线包。
+4. 构建脚本从锁定版本和受控缓存/官方发布地址获取 Node 与依赖，校验 SHA-256、架构和文件来源。生成的 node_modules/node.exe/models/installer 不提交 Git；源码、锁文件、校验清单和脚本提交。
+5. 处理原生依赖：Windows x64 Prisma engine、LanceDB、sharp 等必须在发布包实际存在且加载成功。collector 的 Puppeteer Chromium、OCR 语言包和大型 Whisper/本地模型作为明确的可选功能包，记录首次使用是否需要下载。
+6. 发布目录不包含 Anything frontend/public、开发依赖、测试、外层参考仓、用户数据、.env、密钥、hotdir、日志、缓存或 node_modules 中的无用平台二进制。不能通过简单排除导致运行时 require 失败。
+7. 更新 Inno Setup：安装 Full 负载、保留 %LocalAppData%\OrbytideUI 数据、升级先关闭应用和子进程、写安装/升级日志、WebView2 检测、非管理员 per-user 安装、卸载清楚区分保留/删除用户数据。
+8. 升级执行 16 的备份和迁移，失败可回滚到旧应用+旧数据；不要先覆盖数据库再发现程序不能启动。保留版本化迁移与 rollback manifest。
+9. 更新机制若实现，必须签名校验/hash、下载到临时目录、用户确认、支持回滚；没有代码签名证书时如实标注未签名，不伪造签名或关闭 SmartScreen。
+10. 生成 SBOM、THIRD_PARTY_NOTICES、 licenses 和 SHA256SUMS。Anything MIT、Node、Prisma、LanceDB、sharp、模型和其他新组件按实际再分发要求处理。
+11. 在干净 Windows VM/新用户环境测试：无 .NET/Node/Yarn、无外层源码、断网启动、首次初始化、本地嵌入、导入文档、RAG、关闭无进程；再测覆盖升级、数据保留、回滚和卸载。
+12. 记录安装包体积、安装耗时、首次 Ready、磁盘占用和组件差异，数据真实。无法使用干净 VM 时明确列为发布阻断人工验证。
+
+验收
+- Full 包在干净机器不依赖开发机路径和网络即可完成本地知识库核心流程。
+- 安装目录只读运行正常，用户数据全部在数据根；升级失败能恢复。
+- 包内无网页 frontend/秘密/用户数据，依赖和许可可追溯。
+- 更新安装文档、SBOM、测试和 EXECUTION_LOG，本地提交不 push。

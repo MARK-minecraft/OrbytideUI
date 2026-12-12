@@ -1,0 +1,32 @@
+03：AnythingLLM server + collector 双进程托管、自动初始化与安全健康状态
+
+先读 agent-prompts/00_总控与执行顺序.txt、01 架构文档和 02 实际落地结构。本编号直接实现可靠运行时，不只是修改启动命令。
+
+目标
+用户无需知道 Node、端口、API Key、Prisma 或 collector。OrbytideUI 在首次需要知识能力时自动完成初始化并管理两个子进程；关闭应用不留 Node 僵尸，安装目录不被写入用户数据。
+
+具体工作
+1. 用清晰的运行时模块替换/收敛 AnythingManager 的职责，保留必要兼容层。统一管理 server 与 collector，二者都加入现有 ChildProcesses/ProcessJob， stdout/stderr 持续异步读取，避免管道阻塞。
+2. 实现显式状态机：Unavailable、Initializing、Migrating、Starting、Ready、Degraded、Failed、Stopping。状态包含阶段、真实错误码、用户可读消息、最近日志位置和重试次数，不能只靠 IsRunning/ready.flag。
+3. 首次启动：
+   - 在数据根下创建受控 knowledge/runtime、storage、documents、vector-cache、collector/hotdir、models、logs 等目录。
+   - 生成高熵 JWT_SECRET、SIG_KEY、SIG_SALT 和内部 API Key；使用 DPAPI CurrentUser/现有档案密钥保护，禁止明文 .env、命令行参数、日志和前端 IPC。
+   - 通过一次性 bootstrap 子进程/脚本在 Prisma 初始化后创建或恢复内部 API Key，经受控 stdout 交给宿主；输出不能写日志。不要要求用户手工粘贴 Key。
+   - 使用 STORAGE_DIR 指向用户数据目录；若 Anything updateENV 默认会写安装目录，增加可测试的配置路径补丁或避免该写入路径。升级不能覆盖配置。
+4. 运行 prisma migrate deploy，不在用户机器上跑 migrate dev。迁移前备份已有数据库，迁移失败不启动业务服务、不删旧库；重复执行幂等。
+5. server 与 collector 都显式绑定 127.0.0.1。 Anything 上游 listen 未指定 host 时需加最小补丁；增加测试拒绝 0.0.0.0/LAN 暴露。为两者选择空闲端口并处理检查后被抢占的竞态，不能固定假定 3001/8888。
+6. 正确传递 COLLECTOR_PORT、SERVER_PORT、STORAGE_DIR、VECTOR_DB=lancedb、NODE_ENV=production、DISABLE_TELEMETRY=true、DISABLE_SWAGGER_DOCS=true。密钥只通过子进程环境/受控通道传递；禁止出现在进程命令行。
+7. 健康检查不仅等待端口打开：检查 /api/ping、内部 API 鉴权和 collector /accepts；记录 server 与 collector 独立健康。collector 失败时上传应明确失败，向量查询可在降级状态继续。
+8. 实现 single-flight 启动、取消、超时、有限指数退避、手动重试和异常退出通知。不能无限重启；不能杀死机器上同名但非本应用的 node.exe。用 PID/Job/启动令牌识别自己的进程。
+9. 正常关闭先尝试受控停止，超时再 Kill(entireProcessTree)，释放 HttpClient/Process/Job；处理应用崩溃、二次启动和旧 PID 文件。不要误接管其他版本的数据目录。
+10. 日志纳入 LogCenter，按 server/collector 区分并轮转；对 Authorization、API Key、环境变量、文档正文的默认日志脱敏。遥测和后台外部通信未配置时不得悄悄启用。
+11. 暂时保留旧 UI 的兼容状态事件，但去掉“手工 Key 才可用”的逻辑。anything.open/uiUrl 的彻底删除在 04 完成；本编号不得再新增网页入口。
+12. 增加 AnythingRuntimeProbe/E2E：首次空目录初始化、二次启动复用、两个进程健康、API Key 不落地明文、工作区 API 可用、collector accepts 可用、进程异常/端口占用/取消/关闭回收、数据库迁移重复执行。
+
+验收
+- 新用户数据目录下，不配置任何 Key，宿主可自动得到 Ready，并能创建一个测试工作区。
+- collector 确实运行，文档处理不再因“Document processing API is not online”必败。
+- 安装目录无数据库、.env、日志或 hotdir 写入；端口仅 loopback。
+- 关闭/崩溃路径无本应用 server/collector 子进程残留；不影响无关 Node 进程。
+- 所有自动化结果真实记录；无法自动验证的崩溃场景明确列出。
+- 更新 EXECUTION_LOG/API_MAP/ARCHITECTURE，创建本地提交，不 push。

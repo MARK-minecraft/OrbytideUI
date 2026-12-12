@@ -108,3 +108,33 @@ tools\run-tests.ps1        1067 checks passed in 120.7s
 验证：`IpcProbe 35` / `TrajectoryProbe 58` / `WebProbe 355`，Debug 与 Release 均 0 警告。
 截图见 `tools/WebProbe/shot.mjs`（jsdom 快照 + Edge 无头），数据是用户自己的那轮
 「写纳西妲恋爱小说」。
+
+## 8. 黑窗口根因与兼容渲染（第 27 轮）
+
+**症状**：用户打开 exe，窗口是一块纯黑（窗口背景 #131314）。
+
+**根因**：不是 CSS、不是 JS、不是页面空白——是 WebView2 的渲染进程启动即崩
+（`ProcessFailedKind=RenderProcessExited Crashed`），页面永远到不了屏幕。
+旧代码里没有任何一处记录这件事，所以表现为"莫名其妙的黑"。此前 gdigrab 抓屏
+全黑、`CapturePreviewAsync` 抛 0x8007139F，都是同一件事的侧面。
+
+**修法**（`MainWindow.WebHost.cs`）：
+1. **自动降级重试**：首轮渲染进程崩掉时，换独立 profile（`webview2-profile-compat`）
+   并以 `--no-sandbox --disable-gpu` 重建 WebView2 重试一次。这不是"优化"，是让
+   界面在沙箱/GPU 受限的机器上还能被看见。重建必须换控件实例：WebView2 控件一旦
+   创建 core 就不能换环境参数。
+2. **兜底遮罩**（`MainWindow.xaml` 的 `BootVeil`）：页面没内容时窗口里写一句人话
+   （界面没能加载 / 界面进程崩了正在切换兼容渲染 / 页面是空的），而不是留一块黑。
+   自检通过后撤掉。
+3. **页面自检**：NavigationCompleted 后 1.2 秒用 ExecuteScriptAsync 读
+   `{state, text, kids, bg, errs}` 写日志——"页面到底有没有内容"从此有证据。
+4. **启动置顶**：`Activate + Topmost 闪烁`，避免新窗口被浏览器压在底下。
+5. **`--shot-dir=` 调试模式**（`MainWindow.Shot.cs`）：置顶放大后用
+   `CapturePreviewAsync` 写真窗口 PNG。窗口不被遮挡时这个接口可用，是"窗口里
+   不是黑的"的直接证据。
+
+顺带修掉：`setPage('trail')` 不藏 hero（欢迎语+输入框），空对话时轨迹页上叠着
+两块内容。
+
+**验证**：IpcProbe / TrajectoryProbe / SessionProbe / AgentToolsProbe / WebProbe 全过；
+真窗口截图 `publish/stage12/shots/01-chat.png`（对话页）与 `02-trail.png`（轨迹页）。

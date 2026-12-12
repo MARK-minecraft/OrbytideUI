@@ -1,0 +1,26 @@
+10：统一会话、Anything 线程映射与历史单一真源
+
+先读 00 总控、01 架构、08 RAG 消息、09 模型快照和现有 SessionStore/ChatHistoryStore/Anything thread API。
+
+目标
+用户只在 OrbytideUI 左侧看到一套会话。AnythingLLM thread 是内部实现，不得出现第二个历史列表，也不能因重构丢失现有加密历史。
+
+具体工作
+1. 明确 OrbytideUI conversation/message 为唯一用户历史权威。为知识对话建立 KnowledgeThreadMapping：conversationId、workspaceId、稳定 threadId/slug、apiSessionId、 Anything schema/version、createdAt/lastUsedAt。
+2. 使用稳定内部 ID，不用标题或可变 slug 作为主键。映射存于有 schema 版本的应用数据库/受控存储，写入和消息保存具备事务或可恢复顺序。
+3. 普通聊天、RAG 和 Anything Agent 都在当前 OrbytideUI 会话时间线展示；每次消息保存连接/模型、知识空间、模式、来源和 Agent 运行快照。
+4. 若调用 Anything chat/thread API 会在 Anything DB 生成副本，明确其为内部缓存/引擎状态；避免双向实时同步。OrbytideUI 历史保存失败时不能显示完整成功，恢复流程不能重复执行 Agent 副作用。
+5. 打开旧会话时恢复对应知识空间和线程；空间被删除、重命名、导入到另一实例时有明确失联状态和只读历史，不自动新建空线程冒充原历史。
+6. 新建、重命名、归档、搜索、两段删除继续工作。删除 OrbytideUI 会话默认不删除知识空间或文档；如清理对应 Anything thread，必须可恢复进现有 .trash 体系或明确说明。
+7. 删除知识空间前显示关联 OrbytideUI 会话数；空间删除后保留用户历史的只读副本，避免一次操作无声抹掉所有聊天。
+8. 会话搜索包括标题、正文、文档标题/来源，但不默认索引秘密或把内容发送到云端。大历史使用分页/索引，不能每次扫描所有大文件。
+9. 为旧版本会话建立无损迁移：原加密库和 chat.json 先备份，新映射验证后启用，重复迁移幂等，失败回退旧只读路径。不要移动正在使用的会话目录。
+10. 提供“从已有 AnythingLLM 导入历史”的接口基础，完整导入 UI 在 16 完成；本编号至少保证导入的 thread 能映射到独立 OrbytideUI 会话而不覆盖现有 ID。
+11. 测试：500+ 会话搜索、重启恢复、并发消息、映射写入失败、空间删除、重复迁移、旧库解密、回收站恢复、迟到 Anything 事件和重复消息 ID。
+12. 更新 IpcProbe/SessionProbe/WebProbe/真实 Anything E2E，确保旧 255 项或当前所有测试仍通过，数量按实际报告。
+
+验收
+- 应用内只有一套历史；知识对话重启后继续且来源、模型和空间正确。
+- 会话删除/空间删除的影响清晰且不会级联误删文档。
+- 旧历史迁移失败仍可读取，测试覆盖恢复路径。
+- 文档、EXECUTION_LOG 和本地提交完成，不 push。
