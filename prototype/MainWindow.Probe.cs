@@ -28,10 +28,24 @@ public sealed partial class MainWindow
     {
         try
         {
+            // Grab the client BEFORE the engine has a port. This is the exact shape that used to
+            // poison the session: the client's base URL snapshot froze at http://127.0.0.1:0 and
+            // every later knowledge call died with a socket error. If that ever regresses, the
+            // ListWorkspacesAsync below fails and the probe exits non-zero.
+            var client = anything.Client;
+
             using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(3));
             var (ok, message) = await anything.StartAsync(cts.Token);
             PrototypeLog.Write($"Anything probe result: ok={ok} message={message}");
-            Application.Current.Shutdown(ok ? 0 : 1);
+            if (!ok)
+            {
+                Application.Current.Shutdown(1);
+                return;
+            }
+
+            var workspaces = await client.ListWorkspacesAsync(cts.Token);
+            PrototypeLog.Write($"Anything probe API round-trip ok: {workspaces.Count} workspace(s)");
+            Application.Current.Shutdown(0);
         }
         catch (Exception exception)
         {

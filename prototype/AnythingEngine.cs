@@ -925,7 +925,10 @@ internal sealed class AnythingEngine : IDisposable
     {
         get
         {
-            client ??= new AnythingClient(ServerBaseUrl, () => ApiKey);
+            // Live URL, not a snapshot: this property is first touched before the engine has a
+            // port (the ingestion service takes it at construction), and a snapshot froze that
+            // first access at http://127.0.0.1:0 for the rest of the session.
+            client ??= new AnythingClient(() => ServerBaseUrl, () => ApiKey);
             return client;
         }
     }

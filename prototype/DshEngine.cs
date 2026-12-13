@@ -283,6 +283,13 @@ internal sealed class DshEngine
             // DSH_HOME 决定 profile、sessions、patch 落在哪里：放在运行时目录里，
             // 这样卸载就是删一个文件夹。
             startInfo.Environment["DSH_HOME"] = runtime.HomePath;
+            // 同 AnythingEngine.ApplyCommonEnvironment：Node 子进程不得继承宿主的代理与
+            // NODE_OPTIONS 之类工具链变量——它们会改写子进程的网络行为，出错时的现场
+            // 却只留在子进程里，宿主根本不知道。
+            foreach (var name in new[] { "NODE_OPTIONS", "NODE_EXTRA_CA_CERTS", "NODE_ENV_EXTRA", "ELECTRON_RUN_AS_NODE", "HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy", "ALL_PROXY", "all_proxy" })
+            {
+                startInfo.Environment.Remove(name);
+            }
 
             PrototypeLog.Write($"dsh run: {Describe(runtime, arguments.ToArray())}");
             var child = new Process { StartInfo = startInfo };

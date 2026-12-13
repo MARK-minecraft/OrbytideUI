@@ -381,26 +381,69 @@ internal sealed class AnythingClient : IDisposable
         Converters = { new JsonMetadataConverter() },
     };
 
+    private readonly Func<string> baseUrl;
     private readonly Func<string> apiKey;
     private readonly HttpClient http;
     private bool disposed;
 
     public AnythingClient(string baseUrl, Func<string> apiKey, HttpMessageHandler? handler = null)
+        : this(() => baseUrl, apiKey, handler)
     {
-        BaseUrl = baseUrl.TrimEnd('/');
-        this.apiKey = apiKey;
-        var inner = handler ?? new HttpClientHandler { UseProxy = false, Proxy = null };
-        http = new HttpClient(inner) { Timeout = TimeSpan.FromSeconds(30) };
     }
 
-    public string BaseUrl { get; }
+    /// <summary>
+    /// Live base URL. The engine only knows its port after startup, but callers legitimately
+    /// grab <c>anything.Client</c> before that (the ingestion service takes it at construction).
+    /// A snapshot string froze those early accesses at http://127.0.0.1:0 forever — every later
+    /// knowledge API call then died with a socket error the user could not act on.
+    /// </summary>
+    public AnythingClient(Func<string> baseUrl, Func<string> apiKey, HttpMessageHandler? handler = null)
+    {
+        this.baseUrl = () => (baseUrl() ?? string.Empty).TrimEnd('/');
+        this.apiKey = apiKey;
+        var inner = handler ?? new HttpClientHandler { UseProxy = false, Proxy = null };
+        // Every API failure must leave a line behind: the page-side toast disappears in
+        // 2.8 s and the bridges forward the raw message without logging anything.
+        http = new HttpClient(new FailureLoggingHandler { InnerHandler = inner }, disposeHandler: true)
+        {
+            Timeout = TimeSpan.FromSeconds(30)
+        };
+    }
+
+    /// <summary>One log line per failed request, then the original exception carries on.</summary>
+    private sealed class FailureLoggingHandler : DelegatingHandler
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            try
+            {
+                return await base.SendAsync(request, cancellationToken);
+            }
+            catch (Exception exception) when (exception is not OperationCanceledException)
+            {
+                PrototypeLog.Write($"Anything API request failed: {request.RequestUri}: {exception.Message}");
+                throw;
+            }
+        }
+    }
+
+    public string BaseUrl => baseUrl();
 
     /// <summary>Endpoint name for error reporting, with any workspace slug query redacted.</summary>
     private static string SafeEndpoint(string path) => path;
 
     private HttpRequestMessage NewRequest(HttpMethod method, string path)
     {
-        var request = new HttpRequestMessage(method, BaseUrl + path);
+        var root = BaseUrl;
+        if (root.Length == 0
+            || (Uri.TryCreate(root, UriKind.Absolute, out var probe) && probe.Port is 0 or 65535))
+        {
+            // Port 0 means the engine has not been assigned one yet. Requesting it anyway
+            // produces "该请求的地址无效 (127.0.0.1:0)" — a socket error nobody can act on.
+            throw new InvalidOperationException("知识引擎还没有启动（端口还没分配）。请先启动知识库，或稍候重试。");
+        }
+        var request = new HttpRequestMessage(method, root + path);
         var key = apiKey();
         if (!string.IsNullOrWhiteSpace(key))
         {
