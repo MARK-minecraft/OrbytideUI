@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     Builds (or merely validates) the OrbytideUI Inno Setup package.
 
@@ -24,6 +24,20 @@ $out = Join-Path $root 'prototype\publish\installer'
 if (-not (Test-Path $iss)) { throw "Missing installer script: $iss" }
 if (-not (Test-Path $publishedExe)) {
     throw "No published build at $publishedExe`nRun: dotnet publish prototype/NativeAssistantPrototype.csproj -c Release -o prototype/publish/fresh-build"
+}
+
+# The .iss packs the published tree as-is, so anything the installer omits, the installed
+# app will miss at runtime. The knowledge engine and node.exe are not .NET content — they
+# are added by publish-core.ps1 / launch-fresh.ps1 — and forgetting them shipped a package
+# whose knowledge base died with "找不到 Node.js". Refuse to build that package again.
+$publishDir = Split-Path -Parent $publishedExe
+$missingRuntime = @()
+if (-not (Test-Path (Join-Path $publishDir 'node.exe'))) { $missingRuntime += 'node.exe' }
+if (-not (Test-Path (Join-Path $publishDir 'services\anythingllm\server\package.json'))) {
+    $missingRuntime += 'services\anythingllm'
+}
+if ($missingRuntime.Count) {
+    throw ("Published build is missing runtime pieces: {0}`nRun: prototype\publish-core.ps1 (it bundles the knowledge engine and node.exe)" -f ($missingRuntime -join ', '))
 }
 
 $script = Get-Content -Raw -LiteralPath $iss

@@ -23,7 +23,7 @@ AGPL 的核心义务是「拿到二进制的人也能拿到源码」。分发这
 | .NET 运行时第三方声明 | 8.0.33 | 各库原许可 | `dotnet-runtime/THIRD-PARTY-NOTICES.txt` |
 | Windows 桌面运行时（WPF） | 8.0.33 | MIT | `dotnet-runtime/WindowsDesktop-LICENSE.txt` |
 | WebView2 SDK（`Microsoft.Web.WebView2.*.dll`） | 1.0.3179.45 | Microsoft 三条款式许可 | `webview2/LICENSE.txt`、`webview2/NOTICE.txt` |
-| Node.js（`node.exe`） | 22.22.2 | MIT（含其捆绑组件声明） | `node/LICENSE` |
+| Node.js（`node.exe`） | 22.23.4 | MIT（含其捆绑组件声明） | `node/LICENSE` |
 | sing-box（`singbox\sing-box.exe`、`libcronet.dll`） | 1.14.x | GPL-3.0 及附加条款 | `sing-box/LICENSE.txt`、`GPL-3.0.txt` |
 | AnythingLLM 无头引擎（`services\anythingllm\server`、`collector`） | 1.20.0（源码内置） | MIT | `anythingllm/LICENSE` |
 | DeepSeek Harness 会话与流式模型（**逐语义移植**，见 `docs\anythingllm-native\SESSION_LOG.md`） | `@deepseek-ai/dsh@0.2.2-rc.5` | MIT | `deepseek-harness-LICENSE.txt` |
@@ -58,7 +58,7 @@ Copy-Item "$nuget\microsoft.web.webview2\1.0.3179.45\LICENSE.txt" licenses\webvi
 Copy-Item "$nuget\microsoft.web.webview2\1.0.3179.45\NOTICE.txt" licenses\webview2\NOTICE.txt
 
 # Node.js（版本须与随包的 node.exe 一致）
-Copy-Item "$env:USERPROFILE\.workbuddy\binaries\node\versions\22.22.2-6\LICENSE" licenses\node\LICENSE
+Copy-Item "$env:USERPROFILE\.workbuddy\binaries\node\versions\22.23.4-6\LICENSE" licenses\node\LICENSE
 ```
 
 `OrbytideUI.csproj` 把 `licenses\**` 与根目录 `LICENSE` 复制到发布目录（后者改名为 `LICENSE.txt`）。升级任何依赖后请检查上表版本号是否仍然对得上——版本号写在文本旁边的表格里，不写进代码。

@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
   OrbytideUI launcher. Publishes into one fixed folder (publish\current) and starts it.
 
@@ -121,11 +121,19 @@ else {
 
 # The knowledge engine is not a .NET content item: its production node_modules tree is prepared
 # separately and can be large. Mirror the prepared runtime, never its databases or secrets.
+# Full paths, not bare names: /XD storage would otherwise delete every nested directory
+# called storage (it gutted node_modules/multer/storage once).
 $engine = Join-Path (Split-Path -Parent $root) 'services\anythingllm'
 if (Test-Path $engine) {
     Write-Host '  copying the prepared AnythingLLM engine'
     $engineTarget = Join-Path $target 'services\anythingllm'
-    robocopy $engine $engineTarget /E /XD .build storage public hotdir /XF .env .env.* /R:1 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null
+    $engineExcludeDirs = @(
+        (Join-Path $engine '.build'),
+        (Join-Path $engine 'storage'),
+        (Join-Path $engine 'public'),
+        (Join-Path $engine 'hotdir')
+    )
+    robocopy $engine $engineTarget /E /XD $engineExcludeDirs /XF .env .env.* /R:1 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null
     if ($LASTEXITCODE -ge 8) { throw "copying the AnythingLLM engine failed with code $LASTEXITCODE" }
 }
 

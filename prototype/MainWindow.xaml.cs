@@ -160,6 +160,7 @@ public sealed partial class MainWindow : System.Windows.Window
         PrototypeLog.Write($"Startup probes: {probes.Count(item => item.Writable)}/{probes.Count} writable");
 
         AssistantWebView.Loaded += MainWindow_Loaded;
+        ConfigureAnythingProbe();
         Closed += (_, _) =>
         {
             DenyPendingApprovals();

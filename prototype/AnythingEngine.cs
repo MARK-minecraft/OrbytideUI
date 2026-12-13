@@ -241,13 +241,18 @@ internal sealed class AnythingEngine : IDisposable
         var node = FindNode();
         if (node is null)
         {
+            // 这一行必须落在启动日志里：知识库"用不了"最常见的原因就是它，
+            // 而页面上的状态消息关掉窗口就没了，日志才是事后能查的证据。
+            PrototypeLog.Write("Node runtime missing. " + NodeMissingMessage());
             lock (gate) SetStatus(AnythingState.Unavailable, NodeMissingMessage());
             return Status;
         }
+        PrototypeLog.Write($"Node runtime: {node}");
 
         if (!Directory.Exists(Path.Combine(serverRoot, "node_modules")) ||
             !File.Exists(Path.Combine(serverRoot, "package.json")))
         {
+            PrototypeLog.Write($"Knowledge engine tree incomplete: {serverRoot}");
             lock (gate) SetStatus(AnythingState.Unavailable, "知识引擎依赖未安装（server/node_modules 缺失）");
             return Status;
         }
@@ -718,7 +723,8 @@ internal sealed class AnythingEngine : IDisposable
 
     private string? FindNode()
     {
-        foreach (var root in NodeCandidates())
+        var candidates = NodeCandidates().ToList();
+        foreach (var root in candidates)
         {
             if (!string.IsNullOrWhiteSpace(root) && File.Exists(root)) return root;
         }
@@ -731,6 +737,11 @@ internal sealed class AnythingEngine : IDisposable
             }
             catch { /* malformed PATH */ }
         }
+        // 失败必须留下痕迹：事后查"知识库为什么用不了"只有这一个证据源。
+        // 只记查找位置，不记 PATH 全文——PATH 里常有用户名等隐私。
+        PrototypeLog.Write(
+            "Node not found. Checked: " + string.Join("; ", candidates) + "; then PATH ("
+            + (Environment.GetEnvironmentVariable("PATH") ?? string.Empty).Split(Path.PathSeparator).Length + " entries)");
         return null;
     }
 
@@ -739,16 +750,22 @@ internal sealed class AnythingEngine : IDisposable
     {
         yield return Path.Combine(serviceRoot, "node.exe");
         yield return Path.Combine(AppContext.BaseDirectory, "node.exe");
+        // Per-user installs (the installer's "only for me" option) never touch Program Files.
+        yield return Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "Programs", "nodejs", "node.exe");
         yield return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "nodejs", "node.exe");
         yield return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "nodejs", "node.exe");
     }
 
     /// <summary>
-    /// "找不到 Node.js" is not something a user can act on. A published build ships the
-    /// engine but not the runtime, so the honest message names the exact path that fixes it.
+    /// "找不到 Node.js" is not something a user can act on. A published build ships node.exe
+    /// next to the exe (publish-stage.ps1 / launch-fresh.ps1 put it there), so the honest
+    /// message names the exact place the bundled copy belongs.
     /// </summary>
     private string NodeMissingMessage()
-        => $"找不到 Node.js。把 node.exe 放到 {Path.Combine(AppContext.BaseDirectory, "node.exe")}（或安装 Node.js LTS）后重试。";
+        => $"找不到 Node.js。安装包应自带 node.exe（应在 {Path.Combine(AppContext.BaseDirectory, "node.exe")}）；"
+         + "把它放回该位置，或安装 Node.js LTS 后重试。";
 
     /// <summary>Streams child output into a per-component log, redacting secrets on the way.</summary>
     private async Task DrainAsync(Process child, string logPath, string name)

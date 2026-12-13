@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     Publishes a small core package without the optional sing-box binary.
 
@@ -36,10 +36,44 @@ $engine = Join-Path (Split-Path -Parent $root) 'services\anythingllm'
 if (Test-Path $engine) {
     Write-Host 'Copying the AnythingLLM engine...'
     $engineTarget = Join-Path $full 'services\anythingllm'
-    & robocopy $engine $engineTarget /E /XD .build storage public hotdir /XF .env .env.* /NFL /NDL /NJH /NJS /NP /R:1 /W:1 | Out-Null
+    # Full paths, not bare names: /XD storage would otherwise delete every nested
+    # directory called storage (e.g. node_modules/multer/storage).
+    $engineExcludeDirs = @(
+        (Join-Path $engine '.build'),
+        (Join-Path $engine 'storage'),
+        (Join-Path $engine 'public'),
+        (Join-Path $engine 'hotdir')
+    )
+    & robocopy $engine $engineTarget /E /XD $engineExcludeDirs /XF .env .env.* /NFL /NDL /NJH /NJS /NP /R:1 /W:1 | Out-Null
     if ($LASTEXITCODE -ge 8) { throw "copying the engine failed with exit code $LASTEXITCODE" }
 } else {
     Write-Host 'No services/anythingllm in the repo; published build has no knowledge engine.'
+}
+
+# Bundle node.exe next to the exe (same search as launch-fresh.ps1 / publish-stage.ps1):
+# a GUI launch inherits no dev PATH, and a package without node is a package whose
+# knowledge base says "找不到 Node.js". It rides into publish/core through the mirror below.
+$nodeSrc = $null
+$nodeCandidates = @(
+    "$env:LOCALAPPDATA\Programs\nodejs\node.exe",
+    "$env:ProgramFiles\nodejs\node.exe",
+    "$env:ProgramFiles(x86)\nodejs\node.exe",
+    (Join-Path $env:USERPROFILE '.workbuddy\binaries\node\versions')
+)
+foreach ($c in $nodeCandidates) {
+    if (-not $c) { continue }
+    if (Test-Path $c -PathType Leaf) { $nodeSrc = $c; break }
+    if (Test-Path $c -PathType Container) {
+        $found = Get-ChildItem -Path $c -Filter node.exe -Recurse -File -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($found) { $nodeSrc = $found.FullName; break }
+    }
+}
+if (-not $nodeSrc) { $cmdNode = Get-Command node.exe -ErrorAction SilentlyContinue; if ($cmdNode) { $nodeSrc = $cmdNode.Source } }
+if ($nodeSrc) {
+    Copy-Item -LiteralPath $nodeSrc -Destination (Join-Path $full 'node.exe') -Force
+    Write-Host "Bundled node.exe from: $nodeSrc"
+} else {
+    Write-Warning 'node.exe not found - the package will not be able to start the knowledge engine'
 }
 
 # /MIR makes core an exact mirror of fresh-build; the two proxy binaries are left out.

@@ -35,11 +35,14 @@ dotnet build .\prototype\NativeAssistantPrototype.csproj
 dotnet run   --project .\prototype\NativeAssistantPrototype.csproj
 .\prototype\launch-fresh.ps1              # 发布到 publish\current 并启动
 .\prototype\launch-fresh.ps1 -NoLaunch    # 只发布不启动
+.\prototype\publish-stage.ps1 -Name stageNN [-Probe]   # 交付级 stage 产物（见下）
 .\prototype\publish-core.ps1              # 另出一份不带 sing-box 的核心包（publish\core，小 34%）
 .\installer\build-installer.ps1 -Check    # 校验安装器脚本；去掉 -Check 则编译（需 Inno Setup 6.3+）
 ```
 
 `launch-fresh.ps1` 把产物镜像到 `prototype\publish\current`（`robocopy /MIR`，保留 `webview2-profile` 与随包 `node.exe`），发布前先关掉占用该目录的旧进程——否则覆盖会因句柄占用半途而废。
+
+**stage 交付物一律用 `publish-stage.ps1` 切**，不要手敲 `dotnet publish -o publish\stageNN`：`.NET` 的发布输出里没有知识引擎（`services\anythingllm`）和 `node.exe`，少了它们的知识库只会报「找不到 Node.js」。脚本把四样东西凑齐（发布输出、引擎树、随包 node.exe、WebView2 profile 目录）并自检；`-Probe` 再剥离 PATH 真机启动一次（`--probe-anything`），日志确认引擎确实用的是随包 `node.exe` 才算过。
 
 ## 它现在能做什么
 
