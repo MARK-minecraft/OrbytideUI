@@ -295,8 +295,10 @@ internal static class SessionEventTypes
     {
         try
         {
-            var text = node.ToJsonString(new JsonSerializerOptions { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
-            return text.Length >= 0;
+            // 不传自定义 options：ToJsonString 会把它标为只读，而只读前要求 TypeInfoResolver，
+            // 否则校验器自己先抛——数据再干净也会被"不是无损 JSON"拒之门外。
+            _ = node.ToJsonString();
+            return true;
         }
         catch (Exception)
         {

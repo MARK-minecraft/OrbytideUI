@@ -195,7 +195,11 @@ internal sealed class SessionLog
 
         if (!SessionEventTypes.IsLosslessJson(input.Data))
         {
-            throw new SessionFormatException($"{input.Type} 的数据不是无损 JSON");
+            // 序列化到底为什么失败必须留痕：NaN、Infinity、还是别的，猜不出来。
+            var why = "unknown";
+            try { _ = input.Data.ToJsonString(); }
+            catch (Exception exception) { why = exception.Message; }
+            throw new SessionFormatException($"{input.Type} 的数据不是无损 JSON: {why}");
         }
 
         SessionSurface.ValidateIntent(input, events);

@@ -138,3 +138,25 @@ tools\run-tests.ps1        1067 checks passed in 120.7s
 
 **验证**：IpcProbe / TrajectoryProbe / SessionProbe / AgentToolsProbe / WebProbe 全过；
 真窗口截图 `publish/stage12/shots/01-chat.png`（对话页）与 `02-trail.png`（轨迹页）。
+
+## 9. 轨迹「有轮次没正文」的真正根因（第 28 轮）
+
+**症状**（用户两图对照）：聊天页有助手回复和 create_file 工具记录，轨迹页只有
+「用户 + 系统」三轮，统计 0 tok 0 ms 0 次调用，时长条是空的。
+
+**根因**：`SessionEvent.IsLosslessJson` 用 `node.ToJsonString(new JsonSerializerOptions{...})`
+做校验——自定义 options 没有 `TypeInfoResolver`，`ToJsonString` 把 options 标为只读时
+自己先抛异常，于是**校验器本身坏掉**：含 `assistant/message`（带计时流）的整批事件被
+「不是无损 JSON」整批拒收。用户+系统不带流，能写进去；助手/工具一进来，整轮丢弃。
+表现就是「统计有轮次、正文是空的」——和工单 09 修过的那个症状同形，根因不同。
+
+**为什么探针没拦住**：`TrajectoryProbe` 的 `Assistant()` 之前没推过 delta，
+`step.Stream` 恒为空 → `data["stream"]` 是空数组，走的不是出错的序列化路径。
+回归用例已补：助手步先推真实 delta 再落盘，坏校验下探针当场 FAIL（已验证）。
+
+**修法**：`IsLosslessJson` 改用不带 options 的 `ToJsonString()`；`SessionLog.Append`
+的拒绝消息带上原始序列化异常（之前异常被吞，只能猜）。另给 `TrajectoryStore.Record`
+留了落盘诊断行（req/rounds/steps），`--shot-dir` 增 `--probe-chat` 自动发一条消息复现。
+
+顺带澄清「同一 requestId 记两轮」：那是请求失败后的页面重试，读侧按 requestId
+去重（保留最后一次），不是双写 bug。

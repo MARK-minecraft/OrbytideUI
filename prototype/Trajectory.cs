@@ -326,7 +326,13 @@ internal sealed class TrajectoryStore
 
     public void Record(string conversationId, string title, TrajectoryTurn turn)
     {
-        if (string.IsNullOrWhiteSpace(conversationId) || turn is null || turn.IsEmpty) return;
+        if (string.IsNullOrWhiteSpace(conversationId) || turn is null || turn.IsEmpty)
+        {
+            PrototypeLog.Write($"Trajectory record skipped: conv={conversationId} empty={turn?.IsEmpty} req={turn?.RequestId}");
+            return;
+        }
+        PrototypeLog.Write($"Trajectory record: req={turn.RequestId} rounds={turn.Rounds} "
+            + $"steps=[{string.Join(",", turn.Steps.Select(step => step.Kind + '@' + step.Round))}]");
         lock (gate)
         {
             try

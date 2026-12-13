@@ -86,6 +86,10 @@ internal static class Program
             Console.WriteLine("\n[2] 工具与助手步");
             builder.BeginRound(1);
             builder.Tool("list_dir", "{\"path\":\".\"}", ok: true, new string('x', 9_000), 42);
+            // 助手步必须带真实计时流再落盘：stream 里的压缩增量走的是另一条序列化路径，
+            // 之前探针的 stream 恒空，正好绕开了"含流的 assistant/message 写不进日志"这个真 bug。
+            builder.Delta("先说");
+            builder.Delta("计划");
             builder.Assistant("先说计划", 1, final: false);
             builder.BeginRound(2);
             builder.Assistant("结论：有用", 2, final: false);
